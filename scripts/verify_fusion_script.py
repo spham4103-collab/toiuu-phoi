@@ -959,9 +959,11 @@ def main():
     decoded_obj = json.loads(zlib.decompress(base64.urlsafe_b64decode(token + pad)).decode('utf-8'))
     assert decoded_obj['projectName'] == 'Khung Máy Demo'
     assert len(decoded_obj['items']) == 2
-    assert decoded_obj['items'][0]['profile'] == 'Hộp 30x30x1.8' and decoded_obj['items'][0]['qty'] == 4
+    it0 = decoded_obj['items'][0]
+    assert it0['p'] == 'Hộp 30x30x1.8' and it0['q'] == 4 and it0['l'] == 835.0
+    assert it0['st'] == 'square' and it0['style'] == 'ke1' and it0['mat'] == 30
     assert backup_payload['sourceDocument'] == 'Khung_Demo.f3d'
-    print("[OK] Test 9: Direct #fusion= zlib + Base64URL payload & JSON backup verified")
+    print("[OK] Test 9: Direct #fusion= zlib + Base64URL payload (compact keys + 3D metadata) & JSON backup verified")
 
 
 if __name__ == "__main__":

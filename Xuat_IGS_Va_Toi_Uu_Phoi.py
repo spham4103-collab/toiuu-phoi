@@ -18,25 +18,42 @@ WEB_NESTING_URL = "https://xepphoi.cloud"
 BACKUP_JSON_FILENAME = "danh_sach_xep_phoi.json"
 
 
-def build_fusion_share_payload(project_name, parts_list, stock_len=6000, clamp_len=80, kerf=0, source_document="", nested_bars=None):
-    """Đóng gói JSON gọn danh sách thanh cắt để nén đưa lên URL #fusion= hoặc lưu file dự phòng."""
+def build_fusion_share_payload(project_name, parts_list, stock_len=6000, clamp_len=120, kerf=2.0, source_document="", nested_bars=None):
+    """Đóng gói JSON gọn chuẩn Level 3 (tiết diện st + mảng biên dạng 36 điểm lp/rp đơn vị 0.1mm)."""
     compact_items = []
     for p in (parts_list or []):
-        compact_items.append({
-            'profile': str(p.get('profile') or 'Hộp 30x30x1.8').strip(),
-            'length': round(float(p.get('length') or 0), 2),
-            'qty': max(1, int(p.get('qty') or 1)),
-            'label': str(p.get('name') or p.get('label') or '').strip(),
+        prof = str(p.get('profile') or p.get('p') or 'Hộp 30x30x1.8').strip()
+        length_val = round(float(p.get('length') if p.get('length') is not None else (p.get('l') or 0)), 2)
+        qty_val = max(1, int(p.get('qty') if p.get('qty') is not None else (p.get('q') or 1)))
+        lbl_val = str(p.get('name') or p.get('label') or p.get('lbl') or '').strip()
+        st_val = str(p.get('st') or p.get('sectionType') or ('round' if re.search(r'(?:Ống|Ong|Phi|Ø)', prof, re.I) else 'square'))
+
+        item = {
+            'p': prof,
+            'l': length_val,
+            'q': qty_val,
+            'lbl': lbl_val,
+            'st': st_val,
+            'w': round(float(p.get('w') or 0), 2),
+            'h': round(float(p.get('h') or 0), 2),
+            't': round(float(p.get('t') or 0), 2),
             'style': str(p.get('style') or 'thang'),
-            'mat': round(float(p.get('mat') or 0), 2)
-        })
+            'mat': round(float(p.get('mat') or 0), 2),
+        }
+        lp = p.get('lp')
+        rp = p.get('rp')
+        if isinstance(lp, (list, tuple)) and len(lp) == 36 and max(lp) > 2:
+            item['lp'] = [max(0, int(v)) for v in lp]
+        if isinstance(rp, (list, tuple)) and len(rp) == 36 and max(rp) > 2:
+            item['rp'] = [max(0, int(v)) for v in rp]
+        compact_items.append(item)
 
     hash_payload = {
-        'v': 1,
+        'v': 2,
         'projectName': str(project_name or 'BanVe_Fusion360').strip(),
         'stockLength': int(round(float(stock_len or 6000))),
-        'clampTail': round(float(clamp_len if clamp_len is not None else 80), 2),
-        'kerf': round(float(kerf if kerf is not None else 0), 2),
+        'clampTail': round(float(clamp_len if clamp_len is not None else 120), 2),
+        'kerf': round(float(kerf if kerf is not None else 2.0), 2),
         'items': compact_items
     }
 
@@ -356,6 +373,189 @@ def detect_wall_thickness(norm_b, w_mm, h_mm, name_hint=""):
         candidates.sort()
         return candidates[0]
     return 1.2
+
+def classify_section_type(norm_b, w_mm, h_mm, prof_name=""):
+    """Phân loại tiết diện ('round' | 'square' | 'rect' | 'other') để giới hạn góc xoay hợp lệ."""
+    p_low = (prof_name or "").lower()
+    if re.search(r'(?:ống|ong|phi|ø|\bd\s*\d+)', p_low):
+        return 'round'
+    if re.search(r'(?:thép\s*[vui]|chữ\s*[uvci]|\b[uvci]\s*\d+)', p_low):
+        return 'other'
+
+    try:
+        cyl_type = getattr(getattr(adsk.core, 'SurfaceTypes', None), 'CylinderSurfaceType', 1)
+        plane_type = getattr(getattr(adsk.core, 'SurfaceTypes', None), 'PlaneSurfaceType', 0)
+        cyl_area = 0.0
+        plane_area = 0.0
+        for f in (getattr(norm_b, 'faces', None) or []):
+            st_f = getattr(getattr(f, 'geometry', None), 'surfaceType', None)
+            ar = float(getattr(f, 'area', 0.0) or 0.0)
+            if st_f == cyl_type:
+                cyl_area += ar
+            elif st_f == plane_type:
+                plane_area += ar
+        if cyl_area > plane_area * 1.15 and cyl_area > 0.1:
+            return 'round'
+    except Exception:
+        pass
+
+    if abs(float(w_mm) - float(h_mm)) <= 1.2:
+        return 'square'
+    return 'rect'
+
+
+def extract_tube_end_profiles(norm_b, l_max, w_mm, h_mm, tol_cm=0.035):
+    """
+    Trích xuất mảng biên dạng chu vi N = 36 điểm (mỗi 10°) cho đầu trái (lp) và đầu phải (rp).
+    - Sử dụng body.meshManager (calculateFacets / displayMeshes) với dung sai lưới mịn 0.35mm.
+    - Nội suy giao điểm các cạnh tam giác với từng tia góc phi_k = k * 10° để không bỏ sót mặt vát phẳng.
+    - Trả về (lp, rp) dạng integer đơn vị 0.1mm làm tròn xuống (math.floor) để chống cắt phạm;
+      trả None nếu đầu cắt vuông phẳng hoàn toàn (max <= 2 tức <= 0.2mm).
+    """
+    N_RAYS = 36
+    rays = [(math.cos(math.radians(k * 10)), math.sin(math.radians(k * 10))) for k in range(N_RAYS)]
+    z_min_ray = [None] * N_RAYS
+    z_max_ray = [None] * N_RAYS
+
+    try:
+        bb = norm_b.boundingBox
+        cx_mm = (bb.minPoint.x + bb.maxPoint.x) * 5.0
+        cy_mm = (bb.minPoint.y + bb.maxPoint.y) * 5.0
+        z0_mm = bb.minPoint.z * 10.0
+        l_total = max(float(l_max), (bb.maxPoint.z - bb.minPoint.z) * 10.0)
+    except Exception:
+        cx_mm = cy_mm = z0_mm = 0.0
+        l_total = float(l_max or 0.0)
+
+    verts_mm = []
+    tri_indices = []
+    mesh_mgr = getattr(norm_b, 'meshManager', None)
+    if mesh_mgr is not None:
+        tri_mesh = None
+        try:
+            calc = mesh_mgr.createMeshCalculator()
+            calc.setQuality = getattr(calc, 'setQuality', None)
+            calc.surfaceTolerance = tol_cm
+            tri_mesh = calc.calculate()
+        except Exception:
+            tri_mesh = None
+        if tri_mesh is None:
+            try:
+                disp = mesh_mgr.displayMeshes
+                if disp and getattr(disp, 'count', 0) > 0:
+                    tri_mesh = getattr(disp, 'bestMesh', None) or disp.item(0)
+            except Exception:
+                tri_mesh = None
+
+        if tri_mesh is not None:
+            try:
+                coords_flat = getattr(tri_mesh, 'nodeCoordinatesAsFloat', None)
+                if coords_flat:
+                    for i in range(0, len(coords_flat) - 2, 3):
+                        verts_mm.append((
+                            float(coords_flat[i]) * 10.0 - cx_mm,
+                            float(coords_flat[i + 1]) * 10.0 - cy_mm,
+                            max(0.0, min(l_total, float(coords_flat[i + 2]) * 10.0 - z0_mm))
+                        ))
+                else:
+                    pts_obj = getattr(tri_mesh, 'nodeCoordinates', None) or []
+                    for pt in pts_obj:
+                        verts_mm.append((
+                            float(pt.x) * 10.0 - cx_mm,
+                            float(pt.y) * 10.0 - cy_mm,
+                            max(0.0, min(l_total, float(pt.z) * 10.0 - z0_mm))
+                        ))
+                idx_flat = getattr(tri_mesh, 'nodeIndices', None) or []
+                tri_indices = list(idx_flat)
+            except Exception:
+                verts_mm = []
+                tri_indices = []
+
+    r_outer_min = max(0.5, 0.25 * min(float(w_mm or 10.0), float(h_mm or 10.0)))
+
+    if verts_mm and len(tri_indices) >= 3:
+        n_v = len(verts_mm)
+        for ti in range(0, len(tri_indices) - 2, 3):
+            i0, i1, i2 = tri_indices[ti], tri_indices[ti + 1], tri_indices[ti + 2]
+            if i0 >= n_v or i1 >= n_v or i2 >= n_v:
+                continue
+            tri_edges = ((verts_mm[i0], verts_mm[i1]), (verts_mm[i1], verts_mm[i2]), (verts_mm[i2], verts_mm[i0]))
+            for p_v, q_v in tri_edges:
+                px, py, pz = p_v
+                dx = q_v[0] - px
+                dy = q_v[1] - py
+                dz = q_v[2] - pz
+                if dx * dx + dy * dy < 1e-10:
+                    continue
+                for k in range(N_RAYS):
+                    ux, uy = rays[k]
+                    denom = dx * uy - dy * ux
+                    if abs(denom) > 1e-8:
+                        s = (ux * py - uy * px) / denom
+                        if -1e-4 <= s <= 1.0001:
+                            sc = 0.0 if s < 0.0 else (1.0 if s > 1.0 else s)
+                            hx = px + sc * dx
+                            hy = py + sc * dy
+                            t_hit = hx * ux + hy * uy
+                            if t_hit >= r_outer_min:
+                                z_hit = pz + sc * dz
+                                if z_min_ray[k] is None or z_hit < z_min_ray[k]:
+                                    z_min_ray[k] = z_hit
+                                if z_max_ray[k] is None or z_hit > z_max_ray[k]:
+                                    z_max_ray[k] = z_hit
+
+        # Fallback vertex bin for nearly radial edges
+        for vx, vy, vz in verts_mm:
+            r = math.hypot(vx, vy)
+            if r >= r_outer_min:
+                ang = math.degrees(math.atan2(vy, vx)) % 360.0
+                k = int(round(ang / 10.0)) % N_RAYS
+                if abs(((ang - k * 10.0 + 180.0) % 360.0) - 180.0) <= 1.5:
+                    if z_min_ray[k] is None or vz < z_min_ray[k]:
+                        z_min_ray[k] = vz
+                    if z_max_ray[k] is None or vz > z_max_ray[k]:
+                        z_max_ray[k] = vz
+    else:
+        # Analytical plane fallback when meshManager is unavailable (e.g., simplified mock BRepBody)
+        try:
+            ns, ne = get_end_normals(norm_b, l_total / 10.0)
+            half_w = float(w_mm or 20.0) / 2.0
+            half_h = float(h_mm or 20.0) / 2.0
+
+            def plane_recess(n_vec, ux, uy, is_left):
+                nz = abs(float(n_vec.z))
+                if nz < 0.05 or nz > 0.9994:
+                    return 0.0
+                scale = min(half_w / max(abs(ux), 1e-6), half_h / max(abs(uy), 1e-6))
+                rx = ux * scale
+                ry = uy * scale
+                if is_left:
+                    all_z = [-(n_vec.x * sx + n_vec.y * sy) / n_vec.z for sx in (-half_w, half_w) for sy in (-half_h, half_h)]
+                    z_base = min(all_z)
+                    return max(0.0, (-(n_vec.x * rx + n_vec.y * ry) / n_vec.z) - z_base)
+                all_d = [(n_vec.x * sx + n_vec.y * sy) / n_vec.z for sx in (-half_w, half_w) for sy in (-half_h, half_h)]
+                d_max = max(all_d)
+                return max(0.0, d_max - ((n_vec.x * rx + n_vec.y * ry) / n_vec.z))
+
+            for k in range(N_RAYS):
+                ux, uy = rays[k]
+                z_min_ray[k] = plane_recess(ns, ux, uy, True)
+                z_max_ray[k] = l_total - plane_recess(ne, ux, uy, False)
+        except Exception:
+            pass
+
+    lp = [0] * N_RAYS
+    rp = [0] * N_RAYS
+    for k in range(N_RAYS):
+        if z_min_ray[k] is not None:
+            lp[k] = max(0, int(math.floor(max(0.0, min(l_total, z_min_ray[k])) * 10.0)))
+        if z_max_ray[k] is not None:
+            rp[k] = max(0, int(math.floor(max(0.0, min(l_total, l_total - z_max_ray[k])) * 10.0)))
+
+    lp_out = lp if max(lp) > 2 else None
+    rp_out = rp if max(rp) > 2 else None
+    return lp_out, rp_out
+
 
 def normalize_body(tbm, orig_body):
     """
@@ -1438,6 +1638,8 @@ def execute_export_workflow(app, ui, doc, des, root, selected_occs, use_root_mod
 
             t = detect_wall_thickness(norm_b, w_mm, h_mm, clean_hint)
             prof_name = detect_profile_name(norm_b, w_mm, h_mm, t, clean_hint)
+            section_type = classify_section_type(norm_b, w_mm, h_mm, prof_name)
+            lp_36, rp_36 = extract_tube_end_profiles(norm_b, l_max, w_mm, h_mm)
 
             ns, ne = get_end_normals(norm_b, l_cm)
             ang_s = round(math.degrees(math.acos(max(-1.0, min(1.0, abs(ns.z))))), 1)
@@ -1503,7 +1705,13 @@ def execute_export_workflow(app, ui, doc, des, root, selected_occs, use_root_mod
                     'mat': mat,
                     'comp': comp_ref,
                     'norm_body': norm_b,
-                    'raw_name': clean_hint
+                    'raw_name': clean_hint,
+                    'st': section_type,
+                    'w': w_mm,
+                    'h': h_mm,
+                    't': t,
+                    'lp': lp_36,
+                    'rp': rp_36
                 }
 
             if prof_name not in parts_by_prof:
@@ -1645,14 +1853,6 @@ def execute_export_workflow(app, ui, doc, des, root, selected_occs, use_root_mod
             except Exception:
                 pass
 
-            igs_text = ''
-            if os.path.exists(igs_path):
-                try:
-                    with open(igs_path, 'r', encoding='utf-8', errors='ignore') as f_in:
-                        igs_text = f_in.read()
-                except Exception:
-                    pass
-
             parts_list.append({
                 'name': clean_part_name,
                 'profile': prof_name,
@@ -1660,16 +1860,21 @@ def execute_export_workflow(app, ui, doc, des, root, selected_occs, use_root_mod
                 'qty': qty,
                 'style': style,
                 'mat': p['mat'],
+                'st': p.get('st'),
+                'w': p.get('w'),
+                'h': p.get('h'),
+                't': p.get('t'),
+                'lp': p.get('lp'),
+                'rp': p.get('rp'),
                 'igs_file': igs_path.replace('\\', '/'),
-                'igs_content': igs_text,
                 'file_size': os.path.getsize(igs_path) if os.path.exists(igs_path) else 0
             })
 
         # 6. XUẤT ĐẦY ĐỦ TẤT CẢ FILE .IGS CÁC CÂY GHÉP 6M CHO MỌI LOẠI HỘP
         stock_len = 6000.0
-        clamp_len = 80.0
+        clamp_len = 120.0
         usable_len = stock_len - clamp_len
-        kerf = 0.0
+        kerf = 2.0
         bar_exports = []
         alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
 

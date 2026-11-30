@@ -1,6 +1,5 @@
 /**
- * Module: nesting-ui.js - Nesting UI Renderer & SVG Visualization (Pure Browser 1D Nesting)
- * Hiển thị bảng chi tiết, cây phôi, KPI hiệu suất, bảng tổng hợp vật tư & sơ đồ cắt SVG
+ * Module: nesting-ui.js - CAD/CAM Workbench UI & Level 3 3D SVG Renderer
  */
 
 function ensureStockForProfile(prof, defaultLength = 6000) {
@@ -21,12 +20,8 @@ function updateDrawingMetaBanner() {
   const nameEl = $('inpDrawingName');
   const noteEl = $('inpDrawingNote');
   const badge = $('badgeDrawingSource');
-  if (nameEl && nameEl.value !== (state.currentProjectName || '')) {
-    nameEl.value = state.currentProjectName || '';
-  }
-  if (noteEl && noteEl.value !== (state.currentProjectNotes || '')) {
-    noteEl.value = state.currentProjectNotes || '';
-  }
+  if (nameEl && nameEl.value !== (state.currentProjectName || '')) nameEl.value = state.currentProjectName || '';
+  if (noteEl && noteEl.value !== (state.currentProjectNotes || '')) noteEl.value = state.currentProjectNotes || '';
   if (badge) {
     if (state.drawingSource) {
       badge.textContent = state.drawingSource;
@@ -37,38 +32,83 @@ function updateDrawingMetaBanner() {
   }
 }
 
+function makePartEndFromStyle(part) {
+  const dims = (window.RC && window.RC.parseSectionDims)
+    ? window.RC.parseSectionDims(part.profile, part.w, part.h, part.t)
+    : { w: 40, h: 40, t: 1.5 };
+  const st = (window.RC && window.RC.inferSectionType)
+    ? window.RC.inferSectionType(part.profile, dims.w, dims.h, part.st)
+    : 'square';
+
+  const cutL = part.cutL || { type: part.style === 'ke' ? 'miter' : 'flat', angleDeg: part.style === 'ke' ? 45 : 0, face: 'wide', axis: 'x', invert: false };
+  const cutR = part.cutR || { type: (part.style === 'ke' || part.style === 'ke1') ? 'miter' : 'flat', angleDeg: (part.style === 'ke' || part.style === 'ke1') ? 45 : 0, face: 'wide', axis: 'x', invert: false };
+  const spanFor = (desc) => (desc.face === 'narrow' ? Math.min(dims.w, dims.h) : Math.max(dims.w, dims.h));
+
+  const lp = part._has3DMesh && Array.isArray(part.lp)
+    ? part.lp
+    : (window.RC ? window.RC.synthesizeEndProfile(cutL.type, cutL.angleDeg, spanFor(cutL), spanFor(cutL), { axis: cutL.axis || 'x', invert: Boolean(cutL.invert), depthMm: cutL.depthMm, sectionType: st }) : null);
+  const rp = part._has3DMesh && Array.isArray(part.rp)
+    ? part.rp
+    : (window.RC ? window.RC.synthesizeEndProfile(cutR.type, cutR.angleDeg, spanFor(cutR), spanFor(cutR), { axis: cutR.axis || 'x', invert: Boolean(cutR.invert), depthMm: cutR.depthMm, sectionType: st }) : null);
+
+  return { st, w: dims.w, h: dims.h, t: dims.t, cutL, cutR, lp, rp };
+}
+
+function renderEndMiniSvg(part) {
+  const info = makePartEndFromStyle(part);
+  const cL = info.cutL || { type: 'flat' };
+  const cR = info.cutR || { type: 'flat' };
+  const xLTop = cL.type === 'miter' ? 7 : (cL.type === 'saddle' ? 4 : 1);
+  const xLBot = cL.type === 'flat' ? 1 : (cL.type === 'saddle' ? 1 : 1);
+  const xLMid = cL.type === 'saddle' ? 7 : ((xLTop + xLBot) / 2);
+  const xRTop = cR.type === 'miter' ? 23 : (cR.type === 'saddle' ? 27 : 29);
+  const xRBot = cR.type === 'flat' ? 29 : 29;
+  const xRMid = cR.type === 'saddle' ? 23 : ((xRTop + xRBot) / 2);
+
+  const d = `M ${xLTop} 2 L ${xRTop} 2 Q ${xRMid} 7 ${xRBot} 12 L ${xLBot} 12 Q ${xLMid} 7 ${xLTop} 2 Z`;
+  return `<svg class="end-mini-svg" viewBox="0 0 30 14" title="Hình dáng 2 đầu thanh"><path d="${d}" fill="#CCFBF1" stroke="#0F766E" stroke-width="1.3"/></svg>`;
+}
+
 function loadMultiProfilePreset() {
-  state.currentProjectName = 'Khung đa quy cách (Mẫu thử)';
-  state.currentProjectNotes = '';
-  state.drawingSource = 'Mẫu thử';
+  state.currentProjectName = 'Khung 3D Mẫu (Vát góc lẻ 30°/45° + Hàm ếch)';
+  state.currentProjectNotes = 'Mẫu kiểm thử ghép lồng biên dạng 3D Cấp độ 3';
+  state.drawingSource = 'Mẫu thử 3D';
   state.fusionProject = null;
-  state.activeProfiles = ['Hộp 50x50x2.0', 'Hộp 30x30x1.8', 'Hộp 20x40x1.4'];
-  state.selectedTabProfile = 'Hộp 50x50x2.0';
+  state.selectedInspectTarget = null;
+  state.expandedBarPatterns = {};
+  state.activeProfiles = ['Hộp 50x50x2.0', 'Hộp 40x80x2.0', 'Ống Ø48x2.0'];
+  state.selectedTabProfile = 'ALL';
   state.resultFilterProfile = 'ALL';
 
+  const makeCutPart = (id, name, profile, length, qty, cutL, cutR) => {
+    const p = { id, name, profile, length, qty, style: 'thang', mat: extractMatFromProfile(profile), cutL, cutR };
+    const e = makePartEndFromStyle(p);
+    return Object.assign(p, e, {
+      style: (cutL.type !== 'flat' && cutR.type !== 'flat') ? 'ke' : ((cutL.type !== 'flat' || cutR.type !== 'flat') ? 'ke1' : 'thang')
+    });
+  };
+
   state.parts = [
-    { id: 'p1', name: 'Chân cột chính', profile: 'Hộp 50x50x2.0', length: 1500, qty: 4, style: 'thang', mat: 0 },
-    { id: 'p2', name: 'Khung giằng trên', profile: 'Hộp 50x50x2.0', length: 1000, qty: 4, style: 'ke', mat: 50 },
-    { id: 'p3', name: 'Hộp 30x30 L835', profile: 'Hộp 30x30x1.8', length: 835, qty: 4, style: 'ke1', mat: 30 },
-    { id: 'p4', name: 'Hộp 30x30 L1100', profile: 'Hộp 30x30x1.8', length: 1100, qty: 2, style: 'ke', mat: 30 },
-    { id: 'p5', name: 'Hộp 30x30 L640', profile: 'Hộp 30x30x1.8', length: 640, qty: 8, style: 'thang', mat: 0 },
-    { id: 'p6', name: 'Hộp 30x30 L1040', profile: 'Hộp 30x30x1.8', length: 1040, qty: 3, style: 'thang', mat: 0 },
-    { id: 'p7', name: 'Hộp 30x30 L453', profile: 'Hộp 30x30x1.8', length: 453, qty: 1, style: 'thang', mat: 0 },
-    { id: 'p8', name: 'Thanh đỡ sàn', profile: 'Hộp 20x40x1.4', length: 950, qty: 6, style: 'thang', mat: 0 },
-    { id: 'p9', name: 'Nan bảo vệ', profile: 'Hộp 20x40x1.4', length: 420, qty: 8, style: 'thang', mat: 0 }
+    makeCutPart('p1', 'Thanh giằng vát 30°', 'Hộp 50x50x2.0', 1150, 4, { type: 'miter', angleDeg: 30, face: 'wide' }, { type: 'miter', angleDeg: 30, face: 'wide' }),
+    makeCutPart('p2', 'Chân trụ 1 đầu 45°', 'Hộp 50x50x2.0', 1400, 4, { type: 'flat', angleDeg: 0, face: 'wide' }, { type: 'miter', angleDeg: 45, face: 'wide' }),
+    makeCutPart('p3', 'Dầm khung 40x80 ke 45°', 'Hộp 40x80x2.0', 1650, 4, { type: 'miter', angleDeg: 45, face: 'wide' }, { type: 'miter', angleDeg: 45, face: 'wide' }),
+    makeCutPart('p4', 'Thanh ngang 40x80', 'Hộp 40x80x2.0', 820, 4, { type: 'flat', angleDeg: 0, face: 'wide' }, { type: 'flat', angleDeg: 0, face: 'wide' }),
+    makeCutPart('p5', 'Ống nối hàm ếch', 'Ống Ø48x2.0', 960, 4, { type: 'saddle', angleDeg: 0, depthMm: 22, face: 'wide' }, { type: 'saddle', angleDeg: 0, depthMm: 22, face: 'wide' }),
+    makeCutPart('p6', 'Ống chống thẳng', 'Ống Ø48x2.0', 740, 4, { type: 'flat', angleDeg: 0, face: 'wide' }, { type: 'flat', angleDeg: 0, face: 'wide' })
   ];
 
   state.stock = [
-    { id: 's1', name: 'Phôi dư 2.400', profile: 'Hộp 50x50x2.0', length: 2400, qty: 1, clamp: 80 },
-    { id: 's2', name: 'Cây nguyên 6.000 (Hộp 50x50x2.0)', profile: 'Hộp 50x50x2.0', length: 6000, qty: null, clamp: 80 },
-    { id: 's3', name: 'Cây nguyên 6.000 (Hộp 30x30x1.8)', profile: 'Hộp 30x30x1.8', length: 6000, qty: null, clamp: 80 },
-    { id: 's4', name: 'Phôi dư 1.800', profile: 'Hộp 20x40x1.4', length: 1800, qty: 1, clamp: 80 },
-    { id: 's5', name: 'Cây nguyên 6.000 (Hộp 20x40x1.4)', profile: 'Hộp 20x40x1.4', length: 6000, qty: null, clamp: 80 }
+    { id: 's1', name: 'Cây nguyên 6.000 (Hộp 50x50x2.0)', profile: 'Hộp 50x50x2.0', length: 6000, qty: null, clamp: 120 },
+    { id: 's2', name: 'Cây nguyên 6.000 (Hộp 40x80x2.0)', profile: 'Hộp 40x80x2.0', length: 6000, qty: null, clamp: 120 },
+    { id: 's3', name: 'Cây nguyên 6.000 (Ống Ø48x2.0)', profile: 'Ống Ø48x2.0', length: 6000, qty: null, clamp: 120 }
   ];
 
   state.method = 'cnc';
-  state.kerf = 0;
-  state.clamp = 80;
+  state.kerf = 2;
+  state.clamp = 120;
+  state.headTrim = 5;
+  state.commonLine = true;
+  state.commonKerf = 0.2;
   state.interlock = true;
   state.gap = 0;
 
@@ -79,7 +119,7 @@ function loadMultiProfilePreset() {
   renderPartsList();
   renderStockList();
   calculateOptimization(false);
-  showToast('Đã nạp mẫu bản vẽ đa loại hộp (50x50, 30x30, 20x40)!');
+  showToast('Đã nạp mẫu 3D đa quy cách (Hộp vuông 30°, Chữ nhật 40x80, Ống hàm ếch)!');
 }
 
 function loadUserCase() {
@@ -87,6 +127,8 @@ function loadUserCase() {
   state.currentProjectNotes = '';
   state.drawingSource = 'Mẫu thử';
   state.fusionProject = null;
+  state.selectedInspectTarget = null;
+  state.expandedBarPatterns = {};
   state.activeProfiles = ['Hộp 30x30x1.8'];
   state.selectedTabProfile = 'Hộp 30x30x1.8';
   state.resultFilterProfile = 'ALL';
@@ -97,15 +139,9 @@ function loadUserCase() {
     { id: 'p3', name: 'Hộp 30x30x1.8 L640', profile: 'Hộp 30x30x1.8', length: 640, qty: 8, style: 'thang', mat: 0 },
     { id: 'p4', name: 'Hộp 30x30x1.8 L1040', profile: 'Hộp 30x30x1.8', length: 1040, qty: 3, style: 'thang', mat: 0 },
     { id: 'p5', name: 'Hộp 30x30x1.8 L453', profile: 'Hộp 30x30x1.8', length: 453, qty: 1, style: 'thang', mat: 0 }
-  ];
-  state.stock = [
-    { id: 's1', name: 'Cây nguyên 6.000 (Hộp 30x30x1.8)', profile: 'Hộp 30x30x1.8', length: 6000, qty: null, clamp: 80 }
-  ];
-  state.method = 'cnc';
-  state.kerf = 0;
-  state.clamp = 80;
-  state.interlock = true;
-  state.gap = 0;
+  ].map(p => Object.assign(p, makePartEndFromStyle(p)));
+
+  state.stock = [{ id: 's1', name: 'Cây nguyên 6.000 (Hộp 30x30x1.8)', profile: 'Hộp 30x30x1.8', length: 6000, qty: null, clamp: state.clamp }];
 
   updateDrawingMetaBanner();
   updateInputsFromState();
@@ -119,10 +155,11 @@ function loadUserCase() {
 
 function resetWorkspaceBlank() {
   state.currentProjectName = '';
-  state.currentProjectCustomer = '';
   state.currentProjectNotes = '';
   state.drawingSource = '';
   state.fusionProject = null;
+  state.selectedInspectTarget = null;
+  state.expandedBarPatterns = {};
   state.activeProfiles = ['Hộp 30x30x1.8'];
   state.selectedTabProfile = 'Hộp 30x30x1.8';
   state.resultFilterProfile = 'ALL';
@@ -150,9 +187,11 @@ function resetWorkspaceBlank() {
 function updateInputsFromState() {
   if ($('inpKerf')) $('inpKerf').value = state.kerf;
   if ($('inpClamp')) $('inpClamp').value = state.clamp;
+  if ($('inpHeadTrim')) $('inpHeadTrim').value = state.headTrim;
+  if ($('inpCommonKerf')) $('inpCommonKerf').value = state.commonKerf;
   if ($('chkInterlock')) $('chkInterlock').checked = state.interlock;
-  if ($('inpGap')) $('inpGap').value = state.gap;
-  if ($('boxGap')) $('boxGap').style.display = state.interlock ? 'block' : 'none';
+  if ($('chkCommonLine')) $('chkCommonLine').checked = state.commonLine;
+  if ($('boxCommonKerf')) $('boxCommonKerf').style.opacity = state.commonLine ? '1' : '0.45';
 
   if ($('btnMethodLaser') && $('btnMethodSaw')) {
     if (state.method === 'cnc') {
@@ -186,11 +225,10 @@ function renderProfileTabs() {
   if (!container) return;
   container.innerHTML = '';
 
-  const totalParts = state.parts.length;
   const allTab = document.createElement('button');
   allTab.type = 'button';
   allTab.className = `profile-tab ${state.selectedTabProfile === 'ALL' ? 'active' : ''}`;
-  allTab.innerHTML = `<span>Tất cả quy cách</span> <span class="profile-tab-badge">${totalParts} mục</span>`;
+  allTab.innerHTML = `<span>Tất cả quy cách</span> <span class="profile-tab-badge">${state.parts.length} mục</span>`;
   allTab.onclick = () => {
     state.selectedTabProfile = 'ALL';
     renderProfileTabs();
@@ -202,26 +240,17 @@ function renderProfileTabs() {
 
   state.activeProfiles.forEach(prof => {
     const partsOfProf = state.parts.filter(p => p.profile === prof);
-    const count = partsOfProf.length;
     const totalPcs = partsOfProf.reduce((a, b) => a + (+b.qty || 0), 0);
-
     let barsNeededText = '';
     if (totalPcs > 0 && state.result && state.result.summaryByProfile) {
       const sp = state.result.summaryByProfile.find(s => s.profile === prof);
-      if (sp && sp.totalBars > 0) {
-        barsNeededText = `<span class="profile-tab-bars-needed">Cần ${sp.totalBars} cây</span>`;
-      }
+      if (sp && sp.totalBars > 0) barsNeededText = `<span class="profile-tab-bars-needed">${sp.totalBars} cây</span>`;
     }
-
     const tab = document.createElement('button');
     tab.type = 'button';
     tab.dataset.prof = prof;
     tab.className = `profile-tab ${state.selectedTabProfile === prof ? 'active' : ''}`;
-    tab.innerHTML = `
-      <span>${escapeHtml(prof)}</span>
-      <span class="profile-tab-badge">${count} mục (${totalPcs} ct)</span>
-      ${barsNeededText}
-    `;
+    tab.innerHTML = `<span>${escapeHtml(prof)}</span> <span class="profile-tab-badge">${partsOfProf.length} mục (${totalPcs} ct)</span> ${barsNeededText}`;
     tab.onclick = () => {
       state.selectedTabProfile = prof;
       renderProfileTabs();
@@ -243,56 +272,34 @@ function renderActiveProfileBanner() {
     const totalBars = (totalPcs > 0 && state.result && state.result.bars) ? state.result.bars.length : 0;
     container.innerHTML = `
       <div class="active-profile-header-banner" style="background:#F8FAFC;border-color:#CBD5E1;">
-        <div class="active-profile-title" style="color:var(--dark);">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="3" y="3" width="18" height="18" rx="2"/></svg>
-          Toàn bộ bản vẽ (${state.activeProfiles.length} loại quy cách)
-        </div>
+        <div class="active-profile-title" style="color:var(--dark);">Toàn bộ bản vẽ (${state.activeProfiles.length} quy cách)</div>
         <div class="active-profile-kpis" style="color:var(--mut);">
-          <span>Tổng ${state.parts.length} mục · ${totalPcs} chi tiết</span>
-          <span class="active-kpi-highlight" style="background:var(--dark);">Tổng cần: ${totalBars} cây</span>
+          <span>${state.parts.length} dòng · ${totalPcs} thanh</span>
+          <span class="active-kpi-highlight" style="background:var(--dark);">Cần: ${totalBars} cây</span>
         </div>
       </div>
     `;
-    if ($('stockCardTitle')) $('stockCardTitle').textContent = 'Cây nguyên & Phôi cắt (Toàn bộ)';
-    if ($('stockCardSub')) $('stockCardSub').textContent = 'Hiển thị cây phôi của tất cả các quy cách trong bản vẽ.';
+    if ($('stockCardTitle')) $('stockCardTitle').textContent = 'Cây nguyên & Phôi sẵn (Toàn bộ)';
     return;
   }
 
   const partsOfProf = state.parts.filter(p => p.profile === cur);
   const totalPcs = partsOfProf.reduce((a, b) => a + (+b.qty || 0), 0);
-  const miterPcs = partsOfProf.filter(p => p.style === 'ke' || p.style === 'ke1').reduce((a, b) => a + (+b.qty || 0), 0);
-
   let barKpiHTML = '<span style="color:#64748B;">Chưa có chi tiết</span>';
   if (totalPcs > 0 && state.result && state.result.summaryByProfile) {
     const sp = state.result.summaryByProfile.find(s => s.profile === cur);
     if (sp && sp.totalBars > 0) {
-      const wasteM = (sp.usageStats.totalWasteLength / 1000).toFixed(2);
-      const savingM = (sp.usageStats.totalInterlockSaving / 1000).toFixed(2);
-      barKpiHTML = `
-        <span class="active-kpi-highlight">Cần ${sp.totalBars} cây</span>
-        <span>(Cây chuẩn: ${sp.newBars}, Tận dụng: ${sp.totalBars - sp.newBars})</span>
-        <span>· Dư ${wasteM} m</span>
-        ${sp.usageStats.totalInterlockSaving > 0 ? `<span style="color:#0F766E;">· Bớt ${savingM} m ke</span>` : ''}
-      `;
+      barKpiHTML = `<span class="active-kpi-highlight">Cần ${sp.totalBars} cây</span> <span>· Lồng 3D bớt ${numVN(sp.usageStats.totalInterlockSaving, 1)} mm</span>`;
     }
   }
 
   container.innerHTML = `
     <div class="active-profile-header-banner">
-      <div class="active-profile-title">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="3" y="3" width="18" height="18" rx="2"/></svg>
-        Đang xếp phôi cho: <span style="text-decoration:underline;">${escapeHtml(cur)}</span>
-      </div>
-      <div class="active-profile-kpis">
-        <span>${partsOfProf.length} mục (${totalPcs} chi tiết)</span>
-        ${miterPcs > 0 ? `<span style="background:#E0F2FE; color:#0369A1; font-weight:700; padding:2px 8px; border-radius:12px; font-size:11px;">⚡ ${miterPcs} thanh vát 45°</span>` : ''}
-        ${barKpiHTML}
-      </div>
+      <div class="active-profile-title">Quy cách: <span style="text-decoration:underline;">${escapeHtml(cur)}</span></div>
+      <div class="active-profile-kpis"><span>${partsOfProf.length} mục (${totalPcs} thanh)</span> ${barKpiHTML}</div>
     </div>
   `;
-
   if ($('stockCardTitle')) $('stockCardTitle').textContent = `Cây phôi cho: ${cur}`;
-  if ($('stockCardSub')) $('stockCardSub').textContent = `Chiều dài cây nguyên và phôi dư tận dụng cho ${cur}.`;
 }
 
 function renderPartsList() {
@@ -309,18 +316,28 @@ function renderPartsList() {
 
   if (!filteredParts.length) {
     container.innerHTML = `
-      <div style="padding:24px 16px;text-align:center;color:var(--mut);font-size:14px;background:#F8FAFC;border-radius:8px;margin-top:8px;">
+      <div style="padding:22px 16px;text-align:center;color:var(--mut);font-size:13.5px;background:#F8FAFC;border-radius:8px;margin-top:8px;">
         Chưa có chi tiết nào cho <b>${escapeHtml(state.selectedTabProfile)}</b>.<br>
-        Bấm <b>"+ Thêm chi tiết"</b>, <b>"📊 Nhập Excel"</b> hoặc kéo thả file <b>.xlsx / .csv / .json / .igs</b> vào đây.
+        Bấm <b>"+ Thêm chi tiết"</b>, <b>"📊 Nhập Excel"</b> hoặc kéo thả file <b>.xlsx / .csv / .json / .igs</b>.
       </div>
     `;
     if ($('lblPartCount')) $('lblPartCount').textContent = `${state.activeProfiles.length} loại · ${state.parts.length} mục · ${totalPieces} chi tiết`;
     return;
   }
 
+  const endTypeOptions = curVal => `
+    <option value="flat" ${curVal === 'flat' ? 'selected' : ''}>Vuông 90°</option>
+    <option value="miter" ${curVal === 'miter' ? 'selected' : ''}>Vát góc θ°</option>
+    <option value="saddle" ${curVal === 'saddle' ? 'selected' : ''}>Hàm ếch</option>
+  `;
+
   filteredParts.forEach(part => {
     const originalIndex = state.parts.findIndex(x => x.id === part.id);
     const color = getColor(originalIndex);
+    const endMeta = makePartEndFromStyle(part);
+    const cL = endMeta.cutL;
+    const cR = endMeta.cutR;
+
     const row = document.createElement('div');
     row.className = 'parts-row';
     row.dataset.id = part.id;
@@ -328,155 +345,124 @@ function renderPartsList() {
     row.innerHTML = `
       <div class="color-dot" style="--c: ${color};" title="Màu chi tiết ${originalIndex + 1}"></div>
       <div>
-        <input type="text" value="${escapeHtml(part.name || '')}" placeholder="Tên chi tiết (vd: Thanh giằng L835)" data-f="name">
-        <div style="display:flex; align-items:center; gap:5px; margin-top:3px; flex-wrap:wrap;">
-          <span style="font-size:10px; color:var(--mut); font-weight:600;">Quy cách:</span>
-          <select class="row-profile-select" data-id="${part.id}" style="height:21px; padding:0 4px; font-size:11px; font-weight:700; border-radius:4px; border:1px solid #CBD5E1; background:#F8FAFC; color:var(--p); cursor:pointer;">
+        <div style="display:flex; align-items:center; gap:6px;">
+          ${renderEndMiniSvg(part)}
+          <input type="text" value="${escapeHtml(part.name || '')}" placeholder="Tên chi tiết (vd: Giằng L1150)" data-f="name" style="flex:1;">
+        </div>
+        <div class="end-shape-row">
+          <select class="row-profile-select" data-id="${part.id}" style="height:22px; padding:0 5px; font-size:11px; font-weight:700; border-radius:5px; border:1px solid #CBD5E1; background:#F8FAFC; color:var(--p);">
             ${getProfileOptionsHtml(part.profile)}
           </select>
-          <span class="row-auto-badge" style="font-size:10px; font-weight:700; color:#047857; background:#D1FAE5; border-radius:3px; padding:1px 5px; display:${part._autoDetected ? 'inline-flex' : 'none'}; align-items:center;">
-            ✓ ${escapeHtml(part.profile)}
+          ${part._has3DMesh ? `<span style="font-size:10px; font-weight:800; color:#0369A1; background:#E0F2FE; border-radius:4px; padding:2px 6px;" title="Biên dạng 36 điểm trích trực tiếp từ khối 3D CAD Fusion 360">🔷 3D CAD (36đ)</span>` : ''}
+          <span class="end-pill-grp" title="Hình dáng đầu Trái">
+            <b>Trái:</b>
+            <select data-end="L">${endTypeOptions(cL.type)}</select>
+            ${cL.type === 'miter' ? `<input type="number" min="1" max="75" step="0.5" value="${cL.angleDeg || 45}" data-ang="L" style="width:42px;" title="Góc vát (°)">°` : ''}
           </span>
-          ${part.style === 'ke' ? '<span style="font-size:10px; font-weight:700; color:#0369A1; background:#E0F2FE; border-radius:3px; padding:1px 5px;">⧉ Ke 45° (2 đầu)</span>' : (part.style === 'ke1' ? '<span style="font-size:10px; font-weight:700; color:#0369A1; background:#E0F2FE; border-radius:3px; padding:1px 5px;">⧉ Ke 45° (1 đầu)</span>' : '<span style="font-size:10px; color:#64748B; background:#F1F5F9; border-radius:3px; padding:1px 5px;">⊥ Thẳng 90°</span>')}
+          <span class="end-pill-grp" title="Hình dáng đầu Phải">
+            <b>Phải:</b>
+            <select data-end="R">${endTypeOptions(cR.type)}</select>
+            ${cR.type === 'miter' ? `<input type="number" min="1" max="75" step="0.5" value="${cR.angleDeg || 45}" data-ang="R" style="width:42px;" title="Góc vát (°)">°` : ''}
+          </span>
         </div>
       </div>
-      <div>
-        <input type="text" class="so" value="${part.length || ''}" placeholder="Dài" data-f="length">
-      </div>
-      <div>
-        <input type="number" min="1" class="so" value="${part.qty || ''}" placeholder="SL" data-f="qty">
-      </div>
+      <div><input type="text" class="so" value="${part.length || ''}" placeholder="Dài" data-f="length"></div>
+      <div><input type="number" min="1" class="so" value="${part.qty || ''}" placeholder="SL" data-f="qty"></div>
       <div>
         <div class="miter-btns">
-          <button type="button" class="miter-btn ${part.style === 'thang' ? 'active' : ''}" data-style="thang" title="Cắt thẳng 90°">
-            <svg viewBox="0 0 24 12"><path d="M2 1h20v10H2z"/></svg>
-            Thẳng
-          </button>
-          <button type="button" class="miter-btn ${part.style === 'ke1' ? 'active' : ''}" data-style="ke1" title="Vát 45° một đầu">
-            <svg viewBox="0 0 24 12"><path d="M2 1h14l6 10H2z"/></svg>
-            Ke 1
-          </button>
-          <button type="button" class="miter-btn ${part.style === 'ke' ? 'active' : ''}" data-style="ke" title="Vát 45° hai đầu">
-            <svg viewBox="0 0 24 12"><path d="M4 1h16l4 10H0z"/></svg>
-            Ke 2
-          </button>
+          <button type="button" class="miter-btn ${part.style === 'thang' ? 'active' : ''}" data-style="thang">Thẳng</button>
+          <button type="button" class="miter-btn ${part.style === 'ke1' ? 'active' : ''}" data-style="ke1">Ke 1</button>
+          <button type="button" class="miter-btn ${part.style === 'ke' ? 'active' : ''}" data-style="ke">Ke 2</button>
         </div>
       </div>
       <div>
         <input type="text" class="so" value="${part.style === 'thang' ? '' : ((part.mat && part.mat >= 5) ? part.mat : extractMatFromProfile(part.profile))}"
-               placeholder="Mặt vát" title="Bề rộng cạnh bị vát mòi 45° (mm)" data-f="mat" ${part.style === 'thang' ? 'disabled style="opacity:0.4;"' : ''}>
+               placeholder="Vát" data-f="mat" ${part.style === 'thang' ? 'disabled style="opacity:0.4;"' : ''}>
       </div>
-      <div>
-        <button type="button" class="btn-del" title="Xóa dòng">&times;</button>
-      </div>
+      <div><button type="button" class="btn-del" title="Xóa dòng">&times;</button></div>
     `;
 
-    const inpName = row.querySelector('[data-f="name"]');
-    const inpLen = row.querySelector('[data-f="length"]');
-    const inpQty = row.querySelector('[data-f="qty"]');
-    const inpMat = row.querySelector('[data-f="mat"]');
-    const selProf = row.querySelector('.row-profile-select');
-    const autoBadge = row.querySelector('.row-auto-badge');
+    const refreshPartContours = () => {
+      part._has3DMesh = false;
+      const upd = makePartEndFromStyle(part);
+      part.st = upd.st;
+      part.w = upd.w;
+      part.h = upd.h;
+      part.t = upd.t;
+      part.lp = upd.lp;
+      part.rp = upd.rp;
+      part.style = (upd.cutL.type !== 'flat' && upd.cutR.type !== 'flat') ? 'ke'
+        : ((upd.cutL.type !== 'flat' || upd.cutR.type !== 'flat') ? 'ke1' : 'thang');
+    };
 
-    inpName.oninput = e => {
+    row.querySelector('[data-f="name"]').oninput = e => {
       part.name = e.target.value;
-      const specs = detectSpecsFromText(part.name);
-      if (specs) {
-        let changedProfile = false;
-        if (specs.detectedProfile && specs.detectedProfile !== part.profile) {
-          part.profile = specs.detectedProfile;
-          part._autoDetected = true;
-          changedProfile = true;
-          if (!state.activeProfiles.includes(part.profile)) state.activeProfiles.push(part.profile);
-          if (!state.savedProfiles.includes(part.profile)) {
-            state.savedProfiles.push(part.profile);
-            renderMemoryLibraryChips();
-          }
-          ensureStockForProfile(part.profile);
-        }
-        if (specs.detectedMat) {
-          part.mat = specs.detectedMat;
-          if (inpMat && part.style !== 'thang') inpMat.value = part.mat;
-        }
-        if (specs.detectedLength && (!part.length || part._autoLength)) {
-          part.length = specs.detectedLength;
-          part._autoLength = true;
-          if (inpLen) inpLen.value = numVN(part.length);
-        }
-        if (specs.detectedQty && (!part.qty || part.qty === 1)) {
-          part.qty = specs.detectedQty;
-          if (inpQty) inpQty.value = part.qty;
-        }
-        if (specs.detectedStyle) {
-          part.style = specs.detectedStyle;
-          row.querySelectorAll('.miter-btn').forEach(btn => {
-            btn.classList.toggle('active', btn.dataset.style === part.style);
-          });
-          if (inpMat) {
-            inpMat.disabled = (part.style === 'thang');
-            inpMat.style.opacity = (part.style === 'thang') ? '0.4' : '1';
-            if (part.style !== 'thang') inpMat.value = part.mat;
-          }
-        }
-        if (changedProfile) {
-          selProf.innerHTML = getProfileOptionsHtml(part.profile);
-          selProf.value = part.profile;
-          if (autoBadge) {
-            autoBadge.style.display = 'inline-flex';
-            autoBadge.textContent = `✓ ${part.profile}`;
-          }
-          renderProfileTabs();
-          renderActiveProfileBanner();
-          renderStockList();
-        }
-      }
       autoRecalc();
     };
 
-    selProf.onchange = e => {
+    row.querySelector('.row-profile-select').onchange = e => {
       part.profile = e.target.value;
-      part._autoDetected = false;
-      if (autoBadge) autoBadge.style.display = 'none';
       part.mat = extractMatFromProfile(part.profile);
-      if (inpMat && part.style !== 'thang') inpMat.value = part.mat;
+      refreshPartContours();
       ensureProfilesConsistency();
       ensureStockForProfile(part.profile);
       renderProfileTabs();
       renderActiveProfileBanner();
       renderStockList();
+      renderPartsList();
       autoRecalc();
     };
 
-    inpLen.oninput = e => {
+    ['L', 'R'].forEach(side => {
+      const sel = row.querySelector(`select[data-end="${side}"]`);
+      const angInp = row.querySelector(`input[data-ang="${side}"]`);
+      if (sel) {
+        sel.onchange = e => {
+          const curDesc = side === 'L' ? Object.assign({}, cL) : Object.assign({}, cR);
+          curDesc.type = e.target.value;
+          if (curDesc.type === 'miter' && !curDesc.angleDeg) curDesc.angleDeg = 45;
+          if (curDesc.type === 'saddle' && !curDesc.depthMm) curDesc.depthMm = Math.round(extractMatFromProfile(part.profile) * 0.45);
+          if (side === 'L') part.cutL = curDesc;
+          else part.cutR = curDesc;
+          refreshPartContours();
+          renderPartsList();
+          autoRecalc();
+        };
+      }
+      if (angInp) {
+        angInp.oninput = e => {
+          const angVal = Math.max(1, Math.min(75, parseFloat(e.target.value) || 45));
+          const curDesc = side === 'L' ? Object.assign({}, cL) : Object.assign({}, cR);
+          curDesc.type = 'miter';
+          curDesc.angleDeg = angVal;
+          if (side === 'L') part.cutL = curDesc;
+          else part.cutR = curDesc;
+          refreshPartContours();
+          autoRecalc();
+        };
+      }
+    });
+
+    row.querySelector('[data-f="length"]').oninput = e => {
       part.length = parseVN(e.target.value);
-      part._autoLength = false;
       autoRecalc();
     };
-    inpQty.oninput = e => {
+    row.querySelector('[data-f="qty"]').oninput = e => {
       part.qty = parseInt(e.target.value, 10) || 0;
       autoRecalc();
     };
-    inpMat.oninput = e => {
+    row.querySelector('[data-f="mat"]').oninput = e => {
       part.mat = parseVN(e.target.value);
       autoRecalc();
-    };
-    inpMat.onblur = e => {
-      const val = parseVN(e.target.value);
-      if (part.style !== 'thang' && val > 0 && val < 5) {
-        const defM = extractMatFromProfile(part.profile);
-        part.mat = defM;
-        inpMat.value = defM;
-        showToast(`ℹ Quy cách ${part.profile} có mặt vát 45° là ${defM}mm`);
-        autoRecalc();
-      }
     };
 
     row.querySelectorAll('.miter-btn').forEach(btn => {
       btn.onclick = () => {
         part.style = btn.dataset.style;
-        if (part.style !== 'thang' && !part.mat) {
-          part.mat = extractMatFromProfile(part.profile);
-        }
+        part.cutL = { type: part.style === 'ke' ? 'miter' : 'flat', angleDeg: part.style === 'ke' ? 45 : 0, face: 'wide' };
+        part.cutR = { type: (part.style === 'ke' || part.style === 'ke1') ? 'miter' : 'flat', angleDeg: (part.style === 'ke' || part.style === 'ke1') ? 45 : 0, face: 'wide' };
+        if (part.style !== 'thang' && !part.mat) part.mat = extractMatFromProfile(part.profile);
+        refreshPartContours();
         renderPartsList();
         autoRecalc();
       };
@@ -503,45 +489,30 @@ function renderStockList() {
   container.innerHTML = '';
 
   const targetProf = state.selectedTabProfile;
-  const stocksToShow = targetProf === 'ALL'
-    ? state.stock
-    : state.stock.filter(s => s.profile === targetProf);
+  const stocksToShow = targetProf === 'ALL' ? state.stock : state.stock.filter(s => s.profile === targetProf);
 
-  if (targetProf !== 'ALL') {
-    const hasUnlim = stocksToShow.some(s => s.profile === targetProf && s.qty === null);
-    if (!hasUnlim) {
-      state.stock.push({
-        id: makeId('s_auto'),
-        profile: targetProf,
-        name: `Cây nguyên 6.000 (${targetProf})`,
-        length: 6000,
-        qty: null,
-        clamp: state.clamp
-      });
-      renderStockList();
-      return;
-    }
+  if (targetProf !== 'ALL' && !stocksToShow.some(s => s.profile === targetProf && s.qty === null)) {
+    state.stock.push({
+      id: makeId('s_auto'),
+      profile: targetProf,
+      name: `Cây nguyên 6.000 (${targetProf})`,
+      length: 6000,
+      qty: null,
+      clamp: state.clamp
+    });
+    renderStockList();
+    return;
   }
 
   stocksToShow.forEach(stock => {
     const row = document.createElement('div');
     row.className = 'stock-row';
-
     row.innerHTML = `
-      <div>
-        <input type="text" value="${escapeHtml(stock.name || '')}" placeholder="Tên phôi" data-f="name">
-      </div>
-      <div>
-        <input type="text" class="so" value="${stock.length || ''}" placeholder="Dài" data-f="length">
-      </div>
-      <div>
-        <input type="text" class="so" value="${stock.qty === null ? '' : stock.qty}" placeholder="Không giới hạn" title="Để trống = mua mới không giới hạn" data-f="qty">
-      </div>
-      <div>
-        <button type="button" class="btn-del" title="Xóa">&times;</button>
-      </div>
+      <div><input type="text" value="${escapeHtml(stock.name || '')}" placeholder="Tên phôi" data-f="name"></div>
+      <div><input type="text" class="so" value="${stock.length || ''}" placeholder="Dài" data-f="length"></div>
+      <div><input type="text" class="so" value="${stock.qty === null ? '' : stock.qty}" placeholder="∞" title="Để trống = không giới hạn" data-f="qty"></div>
+      <div><button type="button" class="btn-del" title="Xóa">&times;</button></div>
     `;
-
     row.querySelector('[data-f="name"]').oninput = e => { stock.name = e.target.value; autoRecalc(); };
     row.querySelector('[data-f="length"]').oninput = e => { stock.length = parseVN(e.target.value); autoRecalc(); };
     row.querySelector('[data-f="qty"]').oninput = e => {
@@ -554,7 +525,6 @@ function renderStockList() {
       renderStockList();
       autoRecalc();
     };
-
     container.appendChild(row);
   });
 }
@@ -573,67 +543,69 @@ function calculateOptimization(shouldScroll = false) {
   const partProfiles = new Set(validParts.map(p => p.profile || 'Chung'));
   let addedStock = false;
   partProfiles.forEach(prof => {
-    const hasStock = state.stock.some(s => s.profile === prof && Number(s.length) > 0);
-    if (!hasStock) {
-      state.stock.push({
-        id: makeId('s_auto'),
-        profile: prof,
-        name: `Cây nguyên 6.000 (${prof})`,
-        length: 6000,
-        qty: null,
-        clamp: state.clamp
-      });
+    if (!state.stock.some(s => s.profile === prof && Number(s.length) > 0)) {
+      state.stock.push({ id: makeId('s_auto'), profile: prof, name: `Cây nguyên 6.000 (${prof})`, length: 6000, qty: null, clamp: state.clamp });
       addedStock = true;
     }
   });
   if (addedStock) renderStockList();
 
-  const kerf = parseVN($('inpKerf') ? $('inpKerf').value : state.kerf);
-  const clampTail = parseVN($('inpClamp') ? $('inpClamp').value : state.clamp);
-  const interlock = $('chkInterlock') ? $('chkInterlock').checked : state.interlock;
-  const gap = parseVN($('inpGap') ? $('inpGap').value : state.gap);
+  state.kerf = parseVN($('inpKerf') ? $('inpKerf').value : state.kerf);
+  state.clamp = parseVN($('inpClamp') ? $('inpClamp').value : state.clamp);
+  state.headTrim = parseVN($('inpHeadTrim') ? $('inpHeadTrim').value : state.headTrim);
+  state.commonKerf = parseVN($('inpCommonKerf') ? $('inpCommonKerf').value : state.commonKerf) || 0.2;
+  state.interlock = $('chkInterlock') ? $('chkInterlock').checked : state.interlock;
+  state.commonLine = $('chkCommonLine') ? $('chkCommonLine').checked : state.commonLine;
 
-  state.kerf = kerf;
-  state.clamp = clampTail;
-  state.interlock = interlock;
-  state.gap = gap;
-
-  state.stock.forEach(s => { s.clamp = clampTail; });
+  state.stock.forEach(s => { s.clamp = state.clamp; });
 
   const engineData = {
-    kerf,
-    interlock,
-    gap,
+    use3DSolver: true,
+    kerf: state.kerf,
+    clampTail: state.clamp,
+    headTrim: state.headTrim,
+    interlock: state.interlock,
+    commonLine: state.commonLine,
+    commonKerf: state.commonKerf,
+    gap: 0,
     stock: state.stock.filter(s => Number(s.length) > 0).map((s, idx) => ({
       label: s.name || (s.qty === null ? `Cây nguyên ${numVN(s.length)}` : `Phôi sẵn ${numVN(s.length)}`),
       length: Number(s.length),
-      clampTail: clampTail,
+      clampTail: state.clamp,
       qty: s.qty,
       priority: s.qty !== null ? (-1000 + idx) : idx,
       profile: s.profile || 'Chung'
     })),
-    parts: validParts.map(p => ({
-      label: p.id,
-      length: Number(p.length),
-      qty: Number(p.qty),
-      end_style: p.style || 'thang',
-      mat: p.style === 'thang' ? 0 : ((p.mat && p.mat >= 5) ? Number(p.mat) : extractMatFromProfile(p.profile)),
-      profile: p.profile || 'Chung'
-    }))
+    parts: validParts.map(p => {
+      const endMeta = makePartEndFromStyle(p);
+      return {
+        label: p.id,
+        length: Number(p.length),
+        qty: Number(p.qty),
+        end_style: p.style || 'thang',
+        mat: p.style === 'thang' ? 0 : ((p.mat && p.mat >= 5) ? Number(p.mat) : extractMatFromProfile(p.profile)),
+        profile: p.profile || 'Chung',
+        st: endMeta.st,
+        w: endMeta.w,
+        h: endMeta.h,
+        t: endMeta.t,
+        lp: endMeta.lp,
+        rp: endMeta.rp
+      };
+    })
   };
 
   try {
     const result = RC.solve(engineData);
     state.result = result;
+    state.selectedInspectTarget = null;
     renderResults(result);
     renderProfileTabs();
     renderActiveProfileBanner();
 
     if ($('resultsSection')) {
       $('resultsSection').style.display = 'block';
-      if (shouldScroll) {
-        $('resultsSection').scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }
+      if (shouldScroll) $('resultsSection').scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   } catch (err) {
     console.error(err);
@@ -644,9 +616,7 @@ function calculateOptimization(shouldScroll = false) {
 let recalcTimeout = null;
 function autoRecalc() {
   clearTimeout(recalcTimeout);
-  recalcTimeout = setTimeout(() => {
-    calculateOptimization(false);
-  }, 100);
+  recalcTimeout = setTimeout(() => calculateOptimization(false), 110);
 }
 
 function renderResults(res) {
@@ -656,84 +626,52 @@ function renderResults(res) {
 
   if (!res || !res.bars || !res.bars.length) {
     $('kpiContainer').innerHTML = `
-      <div class="kpi-card highlight"><div class="kpi-val">0</div><div class="kpi-label">tổng số cây cần dùng</div></div>
-      <div class="kpi-card"><div class="kpi-val">0</div><div class="kpi-label">0 loại · 0 mục</div></div>
-      <div class="kpi-card"><div class="kpi-val">0</div><div class="kpi-label">cây nguyên chuẩn</div></div>
-      <div class="kpi-card"><div class="kpi-val">0</div><div class="kpi-label">phôi tận dụng</div></div>
-      <div class="kpi-card"><div class="kpi-val">0.0%</div><div class="kpi-label">tận dụng · hao hụt 0%</div></div>
-      <div class="kpi-card interlock"><div class="kpi-val">${state.interlock ? '0 m' : 'Tắt'}</div><div class="kpi-label">xếp xen kẽ ke 45°</div></div>
+      <div class="kpi-card highlight"><div class="kpi-val">0</div><div class="kpi-label">tổng số cây cần cắt</div></div>
+      <div class="kpi-card"><div class="kpi-val">0.0%</div><div class="kpi-label">hiệu suất tận dụng</div></div>
+      <div class="kpi-card"><div class="kpi-val">0 mm</div><div class="kpi-label">tổng phế liệu / đề-xê</div></div>
+      <div class="kpi-card interlock-3d"><div class="kpi-val">+0 mm</div><div class="kpi-label">tiết kiệm lồng 3D</div></div>
     `;
     $('warningsContainer').innerHTML = '';
-    $('materialsContainer').innerHTML = '<div style="padding:20px;text-align:center;color:var(--mut);font-size:14px;background:#F8FAFC;border-radius:8px;">Chưa có dữ liệu phôi cắt.</div>';
+    $('materialsContainer').innerHTML = '';
     $('resultFilterTabs').innerHTML = '';
-    $('patternsContainer').innerHTML = '<div style="padding:32px 18px;text-align:center;color:var(--mut);background:#F8FAFC;border:1px dashed #CBD5E1;border-radius:12px;margin:12px 0;font-size:14px;">Nhập chi tiết từ bàn phím, Excel hoặc Fusion 360 để xem sơ đồ cắt tối ưu.</div>';
-    if ($('printDate')) $('printDate').textContent = '';
+    $('patternsContainer').innerHTML = '<div style="padding:32px;text-align:center;color:var(--mut);background:#F8FAFC;border:1px dashed #CBD5E1;border-radius:12px;">Nhập chi tiết hoặc tải file Fusion 360 / Excel để xem sơ đồ cắt 3D.</div>';
+    closeInspectorPanel();
     return;
   }
 
-  const u = res.usageStats;
-  const efficiency = u.totalNominalLength > 0 ? (u.totalCutLength / u.totalNominalLength * 100) : 0;
-  const wastePct = Math.max(0, 100 - efficiency);
-  const savingM = (u.totalInterlockSaving || 0) / 1000;
-  const wasteM = (u.totalWasteLength || 0) / 1000;
-  const diffBars = res.compare ? (res.compare.bars - res.bars.length) : 0;
-
-  const totalPartsReq = state.parts.reduce((a, b) => a + (+b.qty || 0), 0);
-  const missingParts = totalPartsReq - res.totalPiecesCut;
+  const cmp = window.WorkshopExport.computeNestingBomSummary({ result: res });
+  const k = cmp.kpis;
   const numProfiles = res.summaryByProfile ? res.summaryByProfile.length : 1;
 
+  $('kpiContainer').style.gridTemplateColumns = 'repeat(4, 1fr)';
   $('kpiContainer').innerHTML = `
     <div class="kpi-card highlight">
-      <div class="kpi-val">${numVN(res.bars.length)}</div>
-      <div class="kpi-label">tổng số cây cần dùng</div>
+      <div class="kpi-val">${numVN(k.totalBars)} cây</div>
+      <div class="kpi-label">${numVN(k.totalPiecesCut)} chi tiết · ${numProfiles} quy cách</div>
     </div>
     <div class="kpi-card">
-      <div class="kpi-val">${numVN(res.totalPiecesCut)}</div>
-      <div class="kpi-label">${numProfiles} quy cách · ${state.parts.length} dòng ${missingParts > 0 ? `· <span style="color:var(--bad)">thiếu ${missingParts}</span>` : ''}</div>
+      <div class="kpi-val">${numVN(k.efficiency, 1)}%</div>
+      <div class="kpi-label">tận dụng · hao hụt ${numVN(k.wastePct, 1)}%</div>
     </div>
     <div class="kpi-card">
-      <div class="kpi-val">${numVN(res.totalNewBars)}</div>
-      <div class="kpi-label">cây nguyên dài chuẩn</div>
+      <div class="kpi-val">${numVN(k.wasteMm, 0)} mm</div>
+      <div class="kpi-label">tổng đề-xê / phế liệu (${numVN(k.wasteM, 2)} m)</div>
     </div>
-    <div class="kpi-card">
-      <div class="kpi-val">${numVN(res.totalExistingUsed)}</div>
-      <div class="kpi-label">đoạn phôi sẵn dùng</div>
-    </div>
-    <div class="kpi-card">
-      <div class="kpi-val">${numVN(efficiency, 1)}%</div>
-      <div class="kpi-label">tận dụng · hao ${numVN(wastePct, 1)}% (${numVN(wasteM, 2)} m)</div>
-    </div>
-    <div class="kpi-card interlock">
-      <div class="kpi-val">${state.interlock ? (diffBars > 0 ? `−${diffBars} cây` : `${numVN(savingM, 2)} m`) : 'Tắt'}</div>
-      <div class="kpi-label">${state.interlock ? (diffBars > 0 ? `tiết kiệm ${diffBars} cây nhờ xen kẽ` : 'tiết kiệm nhờ xen kẽ ke 45°') : 'xếp xen kẽ ke 45°'}</div>
+    <div class="kpi-card interlock-3d">
+      <div class="kpi-val">✨ +${numVN(k.savingMm, 1)} mm</div>
+      <div class="kpi-label">tiết kiệm lồng 3D${k.barsSaved > 0 ? ` (giảm ${k.barsSaved} cây)` : ''}</div>
     </div>
   `;
 
   let warnHTML = '';
   if (res.unfulfilled && res.unfulfilled.length > 0) {
-    warnHTML += `
-      <div class="err-box">
-        <b>Cảnh báo không xếp vừa:</b> ${res.unfulfilled.map(x => `[${escapeHtml(x.profile)}] ${numVN(x.length)} mm (thiếu ${x.qtyMissing})`).join(', ')}.
-        Vui lòng kiểm tra chiều dài cây nguyên ở cột bên phải.
-      </div>
-    `;
-  }
-  if (res.interlockWarnings && res.interlockWarnings.length > 0) {
-    warnHTML += `
-      <div class="warn-box">
-        <b>Lưu ý ke 45°:</b> ${res.interlockWarnings.map(w => `${numVN(w.length)} mm`).join(', ')} không xếp xen kẽ được (tự chuyển cắt rời).
-      </div>
-    `;
+    warnHTML = `<div class="err-box"><b>Cảnh báo không xếp vừa:</b> ${res.unfulfilled.map(x => `[${escapeHtml(x.profile)}] ${numVN(x.length)} mm (thiếu ${x.qtyMissing})`).join(', ')}.</div>`;
   }
   $('warningsContainer').innerHTML = warnHTML;
 
   renderMaterialsGrouped(res);
   renderResultFilterTabs(res);
   renderPatternsGrouped(res);
-
-  if ($('printDate')) {
-    $('printDate').textContent = `Ngày tính: ${new Date().toLocaleDateString('vi-VN')} · ${res.totalPiecesCut} chi tiết · ${numProfiles} quy cách · ${res.bars.length} cây phôi`;
-  }
 }
 
 function renderResultFilterTabs(res) {
@@ -742,14 +680,12 @@ function renderResultFilterTabs(res) {
   container.innerHTML = '';
 
   const profiles = res.summaryByProfile ? res.summaryByProfile.map(s => s.profile) : [];
-  if (state.resultFilterProfile !== 'ALL' && !profiles.includes(state.resultFilterProfile)) {
-    state.resultFilterProfile = 'ALL';
-  }
+  if (state.resultFilterProfile !== 'ALL' && !profiles.includes(state.resultFilterProfile)) state.resultFilterProfile = 'ALL';
 
   const allBtn = document.createElement('button');
   allBtn.type = 'button';
   allBtn.className = `profile-tab ${state.resultFilterProfile === 'ALL' ? 'active' : ''}`;
-  allBtn.innerHTML = `<span>Tất cả quy cách (${res.bars.length} cây)</span>`;
+  allBtn.innerHTML = `<span>Tất cả (${res.bars.length} cây)</span>`;
   allBtn.onclick = () => {
     state.resultFilterProfile = 'ALL';
     renderResultFilterTabs(res);
@@ -773,6 +709,46 @@ function renderResultFilterTabs(res) {
   });
 }
 
+function closeInspectorPanel() {
+  state.selectedInspectTarget = null;
+  if ($('closeupInspectorPanel')) $('closeupInspectorPanel').style.display = 'none';
+}
+
+function openInspectorForPiece(patIdx, cutIdx) {
+  const cache = HINH_CACHE[patIdx];
+  if (!cache || !cache.L || !cache.L.pieces[cutIdx]) return;
+  const pieces = cache.L.pieces;
+  const cur = pieces[cutIdx];
+  const prev = cutIdx > 0 ? pieces[cutIdx - 1] : null;
+  const next = cutIdx + 1 < pieces.length ? pieces[cutIdx + 1] : null;
+  const cut = cur.c || {};
+  const partIdx = state.parts.findIndex(x => x.id === cut.label);
+  const partObj = partIdx >= 0 ? state.parts[partIdx] : null;
+  const name = (partObj && partObj.name) ? partObj.name : (cut.label || `Chi tiết #${cutIdx + 1}`);
+
+  state.selectedInspectTarget = { patIdx, cutIdx };
+  const panel = $('closeupInspectorPanel');
+  if (!panel) return;
+  panel.style.display = 'block';
+
+  $('inspectorTitle').textContent = `Soi chi tiết #${cutIdx + 1}: ${name} (${cache.p.profile})`;
+  $('inspectorSvgWrap').innerHTML = window.WorkshopExport.buildCloseUpInspectorSvg(cur, prev, next, state.cadViewMode, cache.p.profile, partIdx >= 0 ? partIdx : cutIdx);
+
+  const rotDeg = (cut.rotStep || 0) * 10;
+  const x0 = cur.xStart != null ? cur.xStart : 0;
+  const x1 = cur.xEnd != null ? cur.xEnd : (x0 + (cut.length || 0));
+  const cutModeTxt = cut.isCommonLinePrev ? '✂️ Cắt chung đường (Common-line)' : 'Tách chi tiết an toàn';
+
+  $('inspectorMetaGrid').innerHTML = `
+    <div class="inspector-cell"><span>Chi tiết / Quy cách</span><strong>${escapeHtml(name)} (${escapeHtml(cache.p.profile)})</strong></div>
+    <div class="inspector-cell"><span>Chiều dài phủ bì (L_max)</span><strong>${numVN(cut.length)} mm</strong></div>
+    <div class="inspector-cell"><span>Góc xoay lắp máy</span><strong>↻ ${rotDeg}° (${cut.st || 'hộp'})</strong></div>
+    <div class="inspector-cell"><span>Đảo đầu 180°</span><strong>${cut.flip ? '⇄ Có đảo đầu' : 'Không (chiều gốc)'}</strong></div>
+    <div class="inspector-cell"><span>Tọa độ trên cây 6m</span><strong>${numVN(x0, 1)} → ${numVN(x1, 1)} mm</strong></div>
+    <div class="inspector-cell"><span>Lồng 3D &amp; Chế độ cắt</span><strong style="color:#0F766E;">-${numVN(cut.overlapPrevMm || 0, 1)} mm · ${cutModeTxt}</strong></div>
+  `;
+}
+
 function renderPatternsGrouped(res) {
   const container = $('patternsContainer');
   if (!container) return;
@@ -790,25 +766,19 @@ function renderPatternsGrouped(res) {
 
     const profSummary = res.summaryByProfile ? res.summaryByProfile.find(s => s.profile === prof) : null;
     const totalBars = profSummary ? profSummary.totalBars : patternsOfProfile.reduce((a, b) => a + b.count, 0);
-    const newBars = profSummary ? profSummary.newBars : 0;
-    const usedExisting = totalBars - newBars;
     const wasteM = profSummary ? (profSummary.usageStats.totalWasteLength / 1000) : 0;
-    const savingM = profSummary ? (profSummary.usageStats.totalInterlockSaving / 1000) : 0;
+    const savingMm = profSummary ? profSummary.usageStats.totalInterlockSaving : 0;
 
     const section = document.createElement('div');
     section.className = 'profile-group-section';
 
     const sectionHeaderHTML = `
       <div class="profile-group-title">
-        <h3>
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="3" y="3" width="18" height="18" rx="2"/></svg>
-          ${escapeHtml(prof)}
-        </h3>
+        <h3>${escapeHtml(prof)}</h3>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-          <span class="profile-badge-pill">Cần: ${totalBars} cây (Nguyên: ${newBars}, Sẵn có: ${usedExisting})</span>
-          <span style="font-size:13px;color:var(--mut);">Dư: ${numVN(wasteM, 2)} m ${savingM > 0 ? `· Tiết kiệm ke: ${numVN(savingM, 2)} m` : ''}</span>
-          <button type="button" class="btn btn-soft btn-sm btn-export-all-bars" data-prof="${escapeHtml(prof)}" style="font-size:11px; padding:3px 9px; margin-left:6px; display:inline-flex; align-items:center; gap:4px; border:1px solid #0F766E; color:#0F766E;">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span class="profile-badge-pill">Cần: ${totalBars} cây</span>
+          <span style="font-size:12.5px;color:var(--mut);">Đề-xê dư: ${numVN(wasteM, 2)} m · Lồng 3D: <b style="color:#0F766E;">+${numVN(savingMm, 1)} mm</b></span>
+          <button type="button" class="btn btn-soft btn-sm btn-export-all-bars" data-prof="${escapeHtml(prof)}" style="font-size:11px; padding:3px 9px; border:1px solid #0F766E; color:#0F766E;">
             Xuất .IGS cây ghép (${totalBars} cây)
           </button>
         </div>
@@ -822,112 +792,66 @@ function renderPatternsGrouped(res) {
       const letter = alphabet[pSubIdx % alphabet.length];
       const cacheIdx = globalPatternIdx++;
       const L = RC.layoutBar(p, res.kerf, res.gap, extractMatFromProfile(prof));
-      const ke = L.pieces.filter(g => g.eL !== 'S' || g.eR !== 'S');
-      L.H = Math.max(40, ...ke.map(g => g.w));
-      L.pieces.forEach(g => { g.ti = 1; });
       HINH_CACHE[cacheIdx] = { p, L };
 
-      const grouped = new Map();
-      L.pieces.forEach(g => {
-        const partId = g.c.label;
-        const exist = grouped.get(partId);
-        if (exist) {
-          exist.count++;
-        } else {
-          const originalPart = state.parts.find(x => x.id === partId);
-          grouped.set(partId, {
-            part: originalPart,
-            length: g.c.length,
-            style: g.c.endStyle,
-            count: 1,
-            color: getColor(state.parts.findIndex(x => x.id === partId))
-          });
-        }
+      const selCutIdx = (state.selectedInspectTarget && state.selectedInspectTarget.patIdx === cacheIdx)
+        ? state.selectedInspectTarget.cutIdx
+        : -1;
+
+      const svgHtml = window.WorkshopExport.buildBarTechnicalSvg(p, L, {
+        viewMode: state.cadViewMode || 'front',
+        parts: state.parts,
+        interactive: true,
+        patternIndex: cacheIdx,
+        selectedCutIdx: selCutIdx
       });
 
-      const pillsHTML = Array.from(grouped.values()).map(item => {
-        const styleName = item.style === 'ke1' ? 'ke 1 đầu' : (item.style === 'ke' ? 'ke 2 đầu' : '');
+      const pillsHTML = L.pieces.map((g, cIdx) => {
+        const c = g.c || {};
+        const partIdx = state.parts.findIndex(x => x.id === c.label);
+        const originalPart = partIdx >= 0 ? state.parts[partIdx] : null;
+        const nameTxt = originalPart && originalPart.name ? originalPart.name : `CT#${cIdx + 1}`;
+        const rotDeg = (c.rotStep || 0) * 10;
+        const x0 = g.xStart != null ? g.xStart : 0;
+        const x1 = g.xEnd != null ? g.xEnd : (x0 + (c.length || 0));
         return `
-          <span class="pattern-item-pill">
-            <i style="--c: ${item.color};"></i>
-            ${item.part && item.part.name ? `${escapeHtml(item.part.name)} · ` : ''}${numVN(item.length)} mm${styleName ? ` · ${styleName}` : ''}
-            <b>× ${item.count}</b>
+          <span class="pattern-item-pill" style="cursor:pointer;" data-insp-pat="${cacheIdx}" data-insp-cut="${cIdx}" title="Bấm để soi chi tiết mối ghép">
+            <i style="--c: ${getColor(partIdx >= 0 ? partIdx : cIdx)};"></i>
+            <b>#${cIdx + 1}</b> ${escapeHtml(nameTxt)} · <b>${numVN(c.length)} mm</b>
+            <span style="color:#475569;font-size:11px;">(${numVN(x0, 1)}→${numVN(x1, 1)}${rotDeg ? ` · ↻${rotDeg}°` : ''}${c.flip ? ' · ⇄' : ''})</span>
           </span>
         `;
       }).join('');
 
-      const stockW = p.stockLength;
-      const usableW = p.usableLength;
-      const clampW = p.clampTail || 0;
-      const H = L.H;
+      const isExpanded = Boolean(state.expandedBarPatterns[cacheIdx]);
+      const expandChipsHtml = (p.count > 1 && isExpanded)
+        ? `<div class="pattern-expand-list">${(p.barNos || []).map((bno, idx2) => `<span class="pattern-instance-chip">Cây #${idx2 + 1}/${p.count} (Tổng cây số ${bno})</span>`).join('')}</div>`
+        : '';
 
-      let svgPolygons = '';
-      let labelsHTML = '';
-
-      L.pieces.forEach((g, kIdx) => {
-        const originalPartIdx = state.parts.findIndex(x => x.id === g.c.label);
-        const color = getColor(originalPartIdx >= 0 ? originalPartIdx : 0);
-        const pts = `${g.xt0},0 ${g.xt1},0 ${g.xb1},${H} ${g.xb0},${H}`;
-        svgPolygons += `<polygon data-k="${kIdx}" points="${pts}" fill="${color}" stroke="#FFFFFF" stroke-width="1.5" vector-effect="non-scaling-stroke"/>`;
-
-        const minX = Math.min(g.xb0, g.xt0);
-        const maxX = Math.max(g.xb1, g.xt1);
-        const leftPercent = (minX / stockW) * 100;
-        const widthPercent = ((maxX - minX) / stockW) * 100;
-        if (widthPercent > 3.8) {
-          labelsHTML += `<div class="cut-label" style="left:${leftPercent}%;width:${widthPercent}%;">${numVN(g.c.length)}</div>`;
-        }
-      });
-
-      const wasteW = Math.max(0, p.waste);
-      const wasteLeft = (L.end / stockW) * 100;
-      const wasteWidth = (wasteW / stockW) * 100;
-      if (wasteWidth > 5) {
-        labelsHTML += `<div class="cut-label waste-label" style="left:${wasteLeft}%;width:${wasteWidth}%;">dư ${numVN(wasteW)}</div>`;
-      }
-
-      if (clampW > 0 && (clampW / stockW) * 100 > 1.0) {
-        const clampLeft = (usableW / stockW) * 100;
-        const clampWidth = (clampW / stockW) * 100;
-        labelsHTML += `<div class="cut-label waste-label" style="left:${clampLeft}%;width:${clampWidth}%;color:#64748B;" title="Kẹp đuôi: ${numVN(clampW)} mm">kẹp ${numVN(clampW)}</div>`;
-      }
-
-      const barEff = p.stockLength > 0 ? Math.max(0, Math.min(100, ((p.stockLength - Math.max(0, p.waste) - clampW) / p.stockLength) * 100)) : 0;
-
+      const patNo = (p.barNos && p.barNos[0]) || (cacheIdx + 1);
       patternsHTML += `
         <div class="pattern-card">
           <div class="pattern-header" style="display:flex; align-items:center; flex-wrap:wrap; gap:8px;">
-            <span class="pattern-letter">${letter}</span>
-            <span class="pattern-multiplier">× ${p.count} cây</span>
+            <span class="pattern-letter">Mẫu ${letter}</span>
+            <span class="pattern-multiplier" style="background:#0F766E;color:#fff;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:800;">× ${p.count} CÂY</span>
             <span class="pattern-meta" style="flex:1;">
-              ${escapeHtml(p.stockLabel)} · ${numVN(p.stockLength)} mm ${p.isNewPurchase ? '' : '(sẵn có)'} · cắt ${p.cuts.length} ct · tận dụng ${numVN(barEff, 1)}% · dư ${numVN(wasteW)} mm ${clampW > 0 ? `· kẹp ${numVN(clampW)} mm` : ''}
-              ${p.interlockSaving > 0 ? `· <span class="saving-badge">xen kẽ bớt ${numVN(p.interlockSaving)} mm</span>` : ''}
+              Cây #${patNo} — ${escapeHtml(p.profile)} — ${numVN(p.stockLength)} mm · Cắt ${p.cuts.length} đoạn · Dư <b>${numVN(Math.max(0, p.waste), 1)} mm</b> · Kẹp chấu ${numVN(p.clampTail || 0)} mm
+              ${p.interlockSaving > 0 ? `· <span class="saving-badge">✨ Lồng 3D bớt ${numVN(p.interlockSaving, 1)} mm</span>` : ''}
             </span>
-            <button type="button" class="btn btn-sm btn-p btn-export-bar" data-letter="${letter}" data-prof="${escapeHtml(prof)}" data-len="${p.stockLength}" data-idx="${cacheIdx}" data-count="${p.count}" style="font-size:11.5px; padding:3px 9px; display:inline-flex; align-items:center; gap:4px; margin-left:auto;">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            ${p.count > 1 ? `<button type="button" class="btn btn-soft btn-sm btn-toggle-expand-pat" data-cache-idx="${cacheIdx}" style="font-size:11px;padding:3px 9px;">${isExpanded ? 'Thu gọn cây' : `Bung ${p.count} cây ▾`}</button>` : ''}
+            <button type="button" class="btn btn-sm btn-p btn-export-bar" data-letter="${letter}" data-prof="${escapeHtml(prof)}" data-len="${p.stockLength}" data-idx="${cacheIdx}" data-count="${p.count}" style="font-size:11.5px; padding:3px 9px;">
               Xuất .IGS (${letter})
             </button>
           </div>
 
-          <div class="bar-visual-wrap" data-i="${cacheIdx}">
-            <svg viewBox="0 0 ${stockW} ${H}" preserveAspectRatio="none">
-              <rect x="0" y="0" width="${usableW}" height="${H}" fill="var(--steel2)"/>
-              ${clampW > 0 ? `<rect x="${usableW}" y="0" width="${clampW}" height="${H}" fill="var(--steel3)"/>` : ''}
-              ${svgPolygons}
-            </svg>
-            <div class="bar-labels-layer">
-              ${labelsHTML}
+          <div class="bar-svg-scroll">
+            <div class="bar-svg-inner" style="width:${state.cadZoomPct || 100}%;">
+              ${svgHtml}
             </div>
           </div>
 
-          <div class="bar-ruler">
-            <span>0</span>
-            <span>${numVN(p.stockLength)} mm</span>
-          </div>
-
-          <div class="pattern-items-list">
-            ${pillsHTML}
-          </div>
+          ${expandChipsHtml}
+          <div class="pattern-items-list">${pillsHTML}</div>
         </div>
       `;
     });
@@ -936,7 +860,34 @@ function renderPatternsGrouped(res) {
     container.appendChild(section);
   });
 
-  document.querySelectorAll('.btn-export-bar').forEach(btn => {
+  // Wire piece click -> Close-Up Inspector
+  container.querySelectorAll('.svg-piece-group').forEach(el => {
+    el.onclick = () => {
+      const pi = parseInt(el.dataset.patIdx, 10);
+      const ci = parseInt(el.dataset.cutIdx, 10);
+      openInspectorForPiece(pi, ci);
+      container.querySelectorAll('.svg-piece-group.is-selected').forEach(x => x.classList.remove('is-selected'));
+      el.classList.add('is-selected');
+    };
+  });
+  container.querySelectorAll('[data-insp-pat]').forEach(el => {
+    el.onclick = () => {
+      openInspectorForPiece(parseInt(el.dataset.inspPat, 10), parseInt(el.dataset.inspCut, 10));
+      if ($('closeupInspectorPanel')) $('closeupInspectorPanel').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    };
+  });
+
+  // Wire expand identical bars button
+  container.querySelectorAll('.btn-toggle-expand-pat').forEach(btn => {
+    btn.onclick = () => {
+      const idx = btn.dataset.cacheIdx;
+      state.expandedBarPatterns[idx] = !state.expandedBarPatterns[idx];
+      renderPatternsGrouped(state.result);
+    };
+  });
+
+  // Wire IGES export
+  container.querySelectorAll('.btn-export-bar').forEach(btn => {
     btn.onclick = () => {
       const letter = btn.dataset.letter;
       const prof = btn.dataset.prof;
@@ -945,72 +896,24 @@ function renderPatternsGrouped(res) {
       const cache = HINH_CACHE[+btn.dataset.idx];
       const pieces = cache && cache.L ? cache.L.pieces : null;
       const cleanProf = toAscii(prof).replace(/[^\w\.\-]/g, '_');
-      const fileName = `Cay_${letter}_${cleanProf}_L${Math.round(len)}_SL_${count}.igs`;
-      exportNestedBarIGES(fileName, prof, len, pieces);
+      exportNestedBarIGES(`Cay_${letter}_${cleanProf}_L${Math.round(len)}_SL_${count}.igs`, prof, len, pieces);
     };
   });
 
-  document.querySelectorAll('.btn-export-all-bars').forEach(btn => {
+  container.querySelectorAll('.btn-export-all-bars').forEach(btn => {
     btn.onclick = () => {
       const prof = btn.dataset.prof;
-      const barBtns = Array.from(document.querySelectorAll('.btn-export-bar')).filter(b => b.dataset.prof === prof);
-      if (!barBtns.length) {
-        showToast('Không có cây ghép nào để xuất!');
-        return;
-      }
+      const barBtns = Array.from(container.querySelectorAll('.btn-export-bar')).filter(b => b.dataset.prof === prof);
       barBtns.forEach((b, idx) => setTimeout(() => b.click(), idx * 350));
     };
   });
-
-  requestAnimationFrame(applyMiterAngleAdjustment);
 }
-
-function applyMiterAngleAdjustment() {
-  document.querySelectorAll('.bar-visual-wrap[data-i]').forEach(wrap => {
-    const svg = wrap.querySelector('svg');
-    const cache = HINH_CACHE[+wrap.dataset.i];
-    if (!svg || !cache || !svg.clientWidth) return;
-
-    const { p, L } = cache;
-    const H = L.H;
-    const ps = L.pieces;
-    const mmPx = p.stockLength / svg.clientWidth;
-    const cao = svg.clientHeight;
-
-    const chung = k => k > 0 && k < ps.length && ps[k].run >= 0 && ps[k].run === ps[k - 1].run && ps[k].c.pos > 0;
-    const X = ps.map(g => Math.min(cao * mmPx, Math.abs((g.xt1 + g.xb1) / 2 - (g.xt0 + g.xb0) / 2) * 0.45));
-
-    ps.forEach((g, k) => {
-      let t0 = g.xt0, b0 = g.xb0, t1 = g.xt1, b1 = g.xb1;
-      const dL = Math.sign(b0 - t0), dR = Math.sign(b1 - t1);
-      if (dL && chung(k)) {
-        const m = (t0 + b0) / 2, h = Math.min(X[k], X[k - 1]) / 2;
-        t0 = m - dL * h; b0 = m + dL * h;
-      } else if (dL > 0) b0 = t0 + X[k];
-      else if (dL < 0) t0 = b0 + X[k];
-
-      if (dR && chung(k + 1)) {
-        const m = (t1 + b1) / 2, h = Math.min(X[k], X[k + 1]) / 2;
-        t1 = m - dR * h; b1 = m + dR * h;
-      } else if (dR > 0) t1 = b1 - X[k];
-      else if (dR < 0) b1 = t1 - X[k];
-
-      const po = svg.querySelector(`polygon[data-k="${k}"]`);
-      if (po) po.setAttribute('points', `${t0},0 ${t1},0 ${b1},${H} ${b0},${H}`);
-    });
-  });
-}
-
-window.addEventListener('resize', applyMiterAngleAdjustment);
 
 function renderMaterialsGrouped(res) {
   const container = $('materialsContainer');
   if (!container) return;
 
-  const cmp = (window.WorkshopExport && typeof window.WorkshopExport.computeNestingBomSummary === 'function')
-    ? window.WorkshopExport.computeNestingBomSummary({ result: res })
-    : null;
-
+  const cmp = window.WorkshopExport.computeNestingBomSummary({ result: res });
   let tableHTML = `
     <table class="mat-table">
       <thead>
@@ -1020,7 +923,7 @@ function renderMaterialsGrouped(res) {
           <th class="r">Dài cây (mm)</th>
           <th class="r">Số cây cần</th>
           <th class="r">Tổng dài (m)</th>
-          <th>Ghi chú nguồn phôi</th>
+          <th>Ghi chú</th>
         </tr>
       </thead>
       <tbody>
@@ -1032,7 +935,6 @@ function renderMaterialsGrouped(res) {
       if (!profGroups[it.profile]) profGroups[it.profile] = [];
       profGroups[it.profile].push(it);
     });
-
     Object.keys(profGroups).forEach(prof => {
       const group = profGroups[prof];
       group.forEach((it, idx) => {
@@ -1040,38 +942,31 @@ function renderMaterialsGrouped(res) {
           <tr>
             ${idx === 0 ? `<td rowspan="${group.length}" style="vertical-align:top;font-weight:800;color:var(--dark);background:#F8FAFC;border-right:1px solid var(--edge);">${escapeHtml(prof)}</td>` : ''}
             <td><b>${escapeHtml(it.label)}</b></td>
-            <td class="r">${numVN(it.length)}</td>
-            <td class="r"><b>${numVN(it.usedQty)} cây</b></td>
-            <td class="r">${numVN(it.totalMeters, 2)} m</td>
+            <td class="r so">${numVN(it.length)}</td>
+            <td class="r so"><b>${numVN(it.usedQty)} cây</b></td>
+            <td class="r so">${numVN(it.totalMeters, 2)} m</td>
             <td><span style="font-weight:700;color:${it.sourceColor};">${escapeHtml(it.sourceText)}</span></td>
           </tr>
         `;
       });
     });
   }
-
   tableHTML += '</tbody></table>';
 
-  const u = res.usageStats;
-  const effPct = u.totalNominalLength > 0 ? (u.totalCutLength / u.totalNominalLength * 100) : 0;
-  const wastePct = Math.max(0, 100 - effPct);
-  const summaryNote = `
+  const k = cmp.kpis;
+  container.innerHTML = tableHTML + `
     <div class="mat-summary">
-      Tỷ lệ tận dụng: <b>${numVN(effPct, 1)}%</b> · Hao hụt: <b>${numVN(wastePct, 1)}%</b> ·
-      Tổng dài chi tiết: <b>${numVN(u.totalCutLength / 1000, 2)} m</b> ·
-      Mạch cắt: <b>${numVN(u.totalKerfLength / 1000, 2)} m</b> ·
-      Kẹp đuôi: <b>${numVN(u.totalClampTailLength / 1000, 2)} m</b> ·
-      Phôi dư: <b>${numVN(u.totalWasteLength / 1000, 2)} m</b>
-      ${res.compare ? `<br>So với cắt rời không xen kẽ: tiết kiệm <b>${numVN(Math.max(0, res.compare.bars - res.bars.length))} cây</b> (giảm dư thừa ${numVN((res.compare.waste - u.totalWasteLength) / 1000, 2)} m).` : ''}
+      Tận dụng: <b>${numVN(k.efficiency, 1)}%</b> · Hao hụt: <b>${numVN(k.wastePct, 1)}%</b> ·
+      Tổng đề-xê: <b>${numVN(k.wasteMm, 0)} mm</b> (${numVN(k.wasteM, 2)} m) ·
+      Tiết kiệm lồng 3D: <b>+${numVN(k.savingMm, 1)} mm</b>${k.barsSaved > 0 ? ` (giảm <b>${k.barsSaved} cây</b>)` : ''}.
     </div>
   `;
-
-  container.innerHTML = tableHTML + summaryNote;
 }
 
 if (typeof window !== 'undefined') {
   window.ensureStockForProfile = ensureStockForProfile;
   window.updateDrawingMetaBanner = updateDrawingMetaBanner;
+  window.makePartEndFromStyle = makePartEndFromStyle;
   window.loadMultiProfilePreset = loadMultiProfilePreset;
   window.loadUserCase = loadUserCase;
   window.resetWorkspaceBlank = resetWorkspaceBlank;
@@ -1087,6 +982,7 @@ if (typeof window !== 'undefined') {
   window.renderResults = renderResults;
   window.renderResultFilterTabs = renderResultFilterTabs;
   window.renderPatternsGrouped = renderPatternsGrouped;
-  window.applyMiterAngleAdjustment = applyMiterAngleAdjustment;
   window.renderMaterialsGrouped = renderMaterialsGrouped;
+  window.closeInspectorPanel = closeInspectorPanel;
+  window.openInspectorForPiece = openInspectorForPiece;
 }

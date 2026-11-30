@@ -38,9 +38,11 @@ function applyImportedParts(newParts, mode = 'merge', opts = {}) {
 
   const mapped = valid.map((p, idx) => {
     const prof = String(p.profile || '').trim() || (state.selectedTabProfile !== 'ALL' ? state.selectedTabProfile : (state.activeProfiles[0] || 'Hộp 30x30x1.8'));
-    const style = (p.style === 'ke' || p.style === 'ke1') ? p.style : 'thang';
+    const style = (p.style === 'ke' || p.style === 'ke1' || p.style === 'saddle') ? p.style : 'thang';
     const mat = style === 'thang' ? 0 : ((p.mat && Number(p.mat) >= 5) ? Number(p.mat) : extractMatFromProfile(prof));
-    return {
+    const cutL = p.cutL || { type: style === 'saddle' ? 'saddle' : (style === 'ke' ? 'miter' : 'flat'), angleDeg: style === 'ke' ? 45 : 0, face: 'wide' };
+    const cutR = p.cutR || { type: style === 'saddle' ? 'saddle' : ((style === 'ke' || style === 'ke1') ? 'miter' : 'flat'), angleDeg: (style === 'ke' || style === 'ke1') ? 45 : 0, face: 'wide' };
+    const basePart = {
       id: makeId('p_imp_' + idx),
       name: String(p.name || p.label || `Chi tiết ${idx + 1}`).trim(),
       profile: prof,
@@ -48,8 +50,21 @@ function applyImportedParts(newParts, mode = 'merge', opts = {}) {
       qty: Math.max(1, parseInt(p.qty, 10) || 1),
       style,
       mat,
+      st: p.st,
+      w: p.w,
+      h: p.h,
+      t: p.t,
+      lp: p.lp,
+      rp: p.rp,
+      cutL,
+      cutR,
+      _has3DMesh: Boolean(p._has3DMesh),
       _autoDetected: Boolean(p._autoDetected)
     };
+    if (typeof window.makePartEndFromStyle === 'function') {
+      Object.assign(basePart, window.makePartEndFromStyle(basePart));
+    }
+    return basePart;
   });
 
   state.parts = state.parts.concat(mapped);
@@ -75,13 +90,47 @@ function applyImportedParts(newParts, mode = 'merge', opts = {}) {
   return mapped.length;
 }
 
-function normalizeCutStyleCell(raw) {
-  const s = String(raw || '').trim().toLowerCase();
-  if (!s) return null;
-  if (/ke\s*1|ke1|1\s*[đd][ầa]u|v[áa]t\s*1|45.*1/i.test(s)) return 'ke1';
-  if (/ke\s*2|ke2|\bke\b|2\s*[đd][ầa]u|v[áa]t\s*2|45.*2/i.test(s)) return 'ke';
-  if (/th[ẳa]ng|90/i.test(s)) return 'thang';
+function parseCutCellDetail(raw) {
+  const s = String(raw || '').trim();
+  const low = s.toLowerCase();
+  if (!low) return null;
+
+  const isSaddle = /h[àa]m\s*[ếe]ch|saddle|cope|kh[ớo]p\s*[ốo]ng/i.test(low);
+  if (isSaddle) {
+    const isOneEnd = /1\s*[đd][ầa]u|\b1\b/i.test(low);
+    return {
+      style: 'saddle',
+      cutL: { type: isOneEnd ? 'flat' : 'saddle', angleDeg: 0, face: 'wide' },
+      cutR: { type: 'saddle', angleDeg: 0, face: 'wide' }
+    };
+  }
+
+  const mDeg = low.match(/(\d+(?:[.,]\d+)?)\s*(?:°|[đd][ộo]|deg)?/);
+  const deg = mDeg ? parseFloat(mDeg[1].replace(',', '.')) : null;
+  if (/v[áa]t|bevel|miter|c[ắa]t\s*g[óo]c/i.test(low) && deg && deg > 0 && deg < 88 && Math.abs(deg - 90) > 1) {
+    const isOneEnd = /1\s*[đd][ầa]u|\bke\s*1\b|ke1/i.test(low);
+    return {
+      style: isOneEnd ? 'ke1' : 'ke',
+      cutL: { type: isOneEnd ? 'flat' : 'miter', angleDeg: isOneEnd ? 0 : deg, face: 'wide' },
+      cutR: { type: 'miter', angleDeg: deg, face: 'wide' }
+    };
+  }
+
+  if (/ke\s*1|ke1|1\s*[đd][ầa]u|v[áa]t\s*1|45.*1/i.test(low)) {
+    return { style: 'ke1', cutL: { type: 'flat', angleDeg: 0, face: 'wide' }, cutR: { type: 'miter', angleDeg: 45, face: 'wide' } };
+  }
+  if (/ke\s*2|ke2|\bke\b|2\s*[đd][ầa]u|v[áa]t\s*2|45.*2/i.test(low)) {
+    return { style: 'ke', cutL: { type: 'miter', angleDeg: 45, face: 'wide' }, cutR: { type: 'miter', angleDeg: 45, face: 'wide' } };
+  }
+  if (/th[ẳa]ng|90/i.test(low)) {
+    return { style: 'thang', cutL: { type: 'flat', angleDeg: 0, face: 'wide' }, cutR: { type: 'flat', angleDeg: 0, face: 'wide' } };
+  }
   return null;
+}
+
+function normalizeCutStyleCell(raw) {
+  const d = parseCutCellDetail(raw);
+  return d ? d.style : null;
 }
 
 function parseExcelAoaToParts(aoaRows) {
@@ -146,6 +195,7 @@ function parseExcelAoaToParts(aoaRows) {
     let qty = 0;
     let style = '';
     let mat = 0;
+    let cutDetail = null;
 
     if (headerIdx >= 0) {
       const rawProf = cols.profile >= 0 ? cells[cols.profile] : '';
@@ -165,7 +215,8 @@ function parseExcelAoaToParts(aoaRows) {
       qty = parseInt(parseVN(rawQty), 10) || 0;
       if (!(qty > 0)) qty = (cols.qty === -1 ? ((specs && specs.detectedQty) || 1) : 0);
 
-      style = normalizeCutStyleCell(rawStyle) || (specs && specs.detectedStyle) || 'thang';
+      cutDetail = parseCutCellDetail(rawStyle);
+      style = (cutDetail && cutDetail.style) || (specs && specs.detectedStyle) || 'thang';
       mat = parseVN(rawMat) || (style === 'thang' ? 0 : extractMatFromProfile(profile));
     } else {
       // Headerless sheet: scan row smartly
@@ -179,9 +230,10 @@ function parseExcelAoaToParts(aoaRows) {
       const textCandidates = [];
       cells.forEach(c => {
         if (!c) return;
-        const st = normalizeCutStyleCell(c);
-        if (st && !style) {
-          style = st;
+        const det = parseCutCellDetail(c);
+        if (det && !cutDetail && !style) {
+          cutDetail = det;
+          style = det.style;
           return;
         }
         const cleanedNumStr = c.replace(/\s*(mm|c[âa]y|thanh|chi\s*ti[ếe]t|ct)\s*$/i, '').trim();
@@ -218,6 +270,8 @@ function parseExcelAoaToParts(aoaRows) {
         length,
         qty,
         style: style || 'thang',
+        cutL: cutDetail ? cutDetail.cutL : undefined,
+        cutR: cutDetail ? cutDetail.cutR : undefined,
         mat: style === 'thang' ? 0 : (mat || extractMatFromProfile(profile)),
         _autoDetected: true
       });

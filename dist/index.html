@@ -13,8 +13,8 @@
       }
     }
   </script>
-  <title>Tối Ưu Xếp Phôi Thép Hình — xepphoi.cloud</title>
-  <meta name="description" content="Công cụ tối ưu xếp phôi cắt thép hình 1D (thép hộp, ống tròn, thép V/U) ngay trên trình duyệt. Nhận trực tiếp từ Fusion 360 hoặc nhập từ Excel, không cần đăng nhập.">
+  <title>Xếp Phôi Laser Ống 3D — xepphoi.cloud</title>
+  <meta name="description" content="Công cụ tối ưu xếp phôi cắt laser ống & thép hình 3D (Level 3 contour interlocking), nhận trực tiếp từ Fusion 360 hoặc Excel ngay trên trình duyệt.">
   <link rel="manifest" href="manifest.json">
   <meta name="theme-color" content="#0F766E">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -30,333 +30,304 @@
 </head>
 <body>
 
-  <header class="top no-print">
+  <header class="top no-print" id="mainHeader">
     <div class="wrap">
-      <a class="brand" href="/" title="xepphoi.cloud — Tối Ưu Xếp Phôi Thép Hình 1D">
+      <a class="brand" href="/" title="xepphoi.cloud — Xếp Phôi Laser Ống 3D">
         <img src="logo_an_binh.jpg" alt="Logo An Bình" class="brand-logo-img">
         <div class="brand-divider"></div>
         <div class="brand-text-col">
-          <div class="brand-main-title">TỐI ƯU XẾP PHÔI THÉP HÌNH</div>
-          <div class="brand-sub-title">xepphoi.cloud · Xếp phôi 1D · Fusion 360 &amp; Excel</div>
+          <div class="brand-main-title">Xếp Phôi Laser Ống 3D</div>
+          <div class="brand-sub-title">xepphoi.cloud · Ghép lồng biên dạng 3D · Fusion 360 &amp; Excel</div>
         </div>
       </a>
       <div class="top-actions">
-        <div id="networkStatusBadge" style="display:inline-flex; align-items:center; gap:5px; font-size:11.5px; font-weight:700; padding:3px 9px; border-radius:12px; background:#DCFCE7; color:#15803D; border:1px solid #BBF7D0; white-space:nowrap; flex-shrink:0;" title="Hoạt động trực tiếp trên trình duyệt, không cần đăng nhập">
+        <div id="networkStatusBadge" style="display:inline-flex; align-items:center; gap:5px; font-size:11.5px; font-weight:700; padding:3px 9px; border-radius:12px; background:#DCFCE7; color:#15803D; border:1px solid #BBF7D0; white-space:nowrap; flex-shrink:0;" title="Trạng thái nhận dữ liệu trực tiếp trên trình duyệt">
           <span style="width:7px; height:7px; border-radius:50%; background:#10B981; display:inline-block; flex-shrink:0;" id="networkDot"></span>
           <span id="networkStatusText">Sẵn sàng</span>
         </div>
 
-        <button class="btn btn-p btn-sm" id="btnOpenExcel" type="button" title="Nhập danh sách phôi từ file Excel (.xlsx, .xls, .csv)">
-          <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="16" y2="17"/></svg>
-          Nhập Excel
+        <button class="btn btn-p btn-sm" id="btnOpenExcel" type="button" title="Nhập từ file Excel (.xlsx/.xls/.csv) hoặc JSON">
+          📥 Nhập Excel / JSON
+        </button>
+
+        <button class="btn btn-soft btn-sm" id="btnHeaderPrint" type="button" title="In phiếu cắt & sơ đồ vector A4">
+          🖨️ In Phiếu Cắt A4
+        </button>
+
+        <button class="btn btn-soft btn-sm" id="btnHeaderExport" type="button" title="Xuất file Excel (.xlsx) lệnh cắt chi tiết">
+          📊 Xuất Excel
         </button>
 
         <div class="dropdown" id="dropdownImport">
-          <button class="btn btn-soft btn-sm" id="btnDropdownImportToggle" type="button" title="Nhập dữ liệu từ Excel, dán bảng tính, file Fusion JSON hoặc file .IGS">
-            <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-            Nguồn khác ▾
+          <button class="btn btn-soft btn-sm" id="btnDropdownImportToggle" type="button" title="Các nguồn nhập dữ liệu khác">
+            Khác ▾
           </button>
           <div class="dropdown-menu" id="menuImport">
             <div class="dropdown-item" id="btnMenuExcel">
-              <svg viewBox="0 0 24 24" fill="none"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-              <span>File Excel (.xlsx, .xls, .csv)</span>
+              <span>📊 File Excel (.xlsx, .xls, .csv)</span>
             </div>
             <div class="dropdown-item" id="btnOpenPaste">
-              <svg viewBox="0 0 24 24" fill="none"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-              <span>Dán nhanh từ Excel / Bảng tính</span>
+              <span>📋 Dán nhanh từ Excel / Bảng tính</span>
             </div>
             <div class="dropdown-item" id="btnLoadFusion">
-              <svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>
-              <span>File Fusion 360 (danh_sach_xep_phoi.json)</span>
+              <span>🌐 File Fusion 360 (danh_sach_xep_phoi.json)</span>
             </div>
             <div class="dropdown-item" id="btnOpenIgs">
-              <svg viewBox="0 0 24 24" fill="none"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-              <span>File 3D .IGS (Cắt laser ống)</span>
+              <span>📦 Đọc file 3D .IGS</span>
             </div>
           </div>
         </div>
 
         <div class="dropdown" id="dropdownSamples">
-          <button class="btn btn-soft btn-sm" id="btnDropdownSamplesToggle" type="button" title="Xem các bản vẽ mẫu có sẵn">
-            <svg viewBox="0 0 24 24"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
-            Mẫu thử ▾
-          </button>
+          <button class="btn btn-soft btn-sm" id="btnDropdownSamplesToggle" type="button">Mẫu thử ▾</button>
           <div class="dropdown-menu" id="menuSamples">
-            <div class="dropdown-item" id="btnPresetMulti">
-              <span>🏗️ Mẫu khung đa loại hộp</span>
-            </div>
-            <div class="dropdown-item" id="btnPresetUser">
-              <span>📷 Mẫu 18 chi tiết hộp 30x30</span>
-            </div>
+            <div class="dropdown-item" id="btnPresetMulti"><span>🏗️ Khung đa quy cách + Ke 45° + Hàm ếch</span></div>
+            <div class="dropdown-item" id="btnPresetUser"><span>📷 Mẫu 18 chi tiết Hộp 30x30</span></div>
           </div>
         </div>
 
-        <button class="btn btn-soft btn-sm" id="btnReset" title="Xóa trắng để nhập bản vẽ mới">
-          <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg> Làm mới
-        </button>
+        <button class="btn btn-soft btn-sm" id="btnReset" title="Xóa trắng để nhập bản vẽ mới">🔄 Làm mới</button>
       </div>
     </div>
   </header>
 
   <main class="wrap">
-    <!-- Thông tin bản vẽ hiện tại (dùng cho In A4 & Xuất Excel, không lưu CSDL) -->
-    <div class="drawing-meta-bar no-print">
+    <!-- Thông tin bản vẽ & Nút thu gọn/mở bảng nhập liệu -->
+    <div class="workbench-toggle-bar no-print">
       <div class="drawing-meta-inputs">
-        <label for="inpDrawingName" style="font-size:12.5px; font-weight:700; color:var(--dark); white-space:nowrap;">Bản vẽ / Đơn hàng:</label>
-        <input type="text" id="inpDrawingName" placeholder="Nhập tên bản vẽ (tuỳ chọn)..." style="flex:1 1 220px; min-width:170px;">
-        <input type="text" id="inpDrawingNote" placeholder="Khách hàng / Ghi chú in phiếu..." style="flex:1 1 200px; min-width:150px;">
+        <label for="inpDrawingName" style="font-size:12.5px; font-weight:700; color:var(--dark); white-space:nowrap;">Bản vẽ:</label>
+        <input type="text" id="inpDrawingName" placeholder="Tên bản vẽ / Công trình..." style="flex:1 1 200px; min-width:160px;">
+        <input type="text" id="inpDrawingNote" placeholder="Ghi chú in phiếu..." style="flex:1 1 170px; min-width:140px;">
         <span id="badgeDrawingSource" style="display:none; font-size:11.5px; font-weight:700; padding:3px 9px; border-radius:999px; background:#CCFBF1; color:#0F766E; border:1px solid #99F6E4;"></span>
       </div>
-      <div style="font-size:12px; color:var(--mut); white-space:nowrap;">
-        💡 Kéo thả <b>.xlsx, .csv, .json, .igs</b> trực tiếp vào trang
+      <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+        <button type="button" class="btn btn-soft btn-sm" id="btnToggleWorkbenchPanel" title="Thu gọn bảng nhập liệu để xem sơ đồ cắt toàn màn hình">
+          🔼 Thu gọn bảng nhập liệu
+        </button>
+        <button type="button" class="btn btn-cta btn-sm" id="btnOptimizeHero">
+          ⚡ TÍNH TOÁN LỒNG 3D
+        </button>
       </div>
     </div>
 
-    <!-- Hero / Features -->
-    <div class="hero no-print">
-      <div class="hero-top">
-        <div>
-          <h1>Tối Ưu Xếp Phôi Thép Hình &amp; Cắt Ống 1D</h1>
-          <p class="hero-desc">
-            Tính toán sơ đồ cắt tối ưu ngay trên trình duyệt — không cần đăng nhập hay lưu trữ. Nhận dữ liệu tự động từ Fusion 360, nhập file Excel hoặc nhập tay, xếp riêng từng quy cách và ghép ke 45° giảm hao hụt tối đa.
-          </p>
-        </div>
-        <div>
-          <button class="btn btn-cta btn-lg" id="btnOptimizeHero">
-            <svg viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-            TÍNH TOÁN XẾP PHÔI
-          </button>
-        </div>
-      </div>
-    </div>
-
-    <!-- Main Form Grid -->
-    <div class="grid-input no-print">
-      <!-- Left: Parts to cut organized per Profile -->
-      <section class="card" aria-label="Chi tiết cần cắt">
+    <!-- Main Form Grid (Collapsible for full-width CAD diagram view) -->
+    <div class="grid-input no-print" id="workbenchInputGrid">
+      <!-- Left: Parts Table -->
+      <section class="card" aria-label="Danh sách thanh cắt">
         <div class="card-title">
-          <h2>Chi tiết cần cắt (Xếp riêng theo quy cách)</h2>
+          <h2>Danh sách chi tiết cần cắt</h2>
           <span style="font-size:13px;color:var(--mut);" id="lblPartCount">0 chi tiết</span>
         </div>
         <p class="card-subtitle">
-          Chọn loại hộp/ống để nhập từng chi tiết hoặc nạp nhanh từ Excel / Fusion 360.
+          Nhận trực tiếp biên dạng 3D từ Fusion 360 hoặc chọn đầu cắt (Vuông 90°, Vát góc θ°, Khoét hàm ếch) cho từng đầu.
         </p>
 
-        <!-- Box Profile Memory Library Section (In-session) -->
         <div class="memory-library-box">
           <div class="memory-header-row">
-            <b>
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg>
-              Quy cách thép hình phổ biến:
-            </b>
+            <b>Quy cách ống/hộp nhanh:</b>
             <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-              <input type="text" id="inpCustomProfile" placeholder="Thêm quy cách (vd: Hộp 25x25x1.4...)" style="max-width:240px;min-height:32px;padding:3px 10px;font-size:12.5px;">
-              <button class="btn btn-p btn-sm" id="btnAddCustomProfile" type="button">+ Thêm quy cách</button>
+              <input type="text" id="inpCustomProfile" placeholder="Thêm quy cách (vd: Hộp 40x80x2.0...)" style="max-width:225px;min-height:30px;padding:3px 10px;font-size:12px;">
+              <button class="btn btn-p btn-sm" id="btnAddCustomProfile" type="button">+ Thêm</button>
             </div>
           </div>
           <div class="memory-chips-wrap" id="memoryChipsWrap"></div>
         </div>
 
-        <!-- Filter Profile Tabs Bar -->
         <div class="profile-tabs-bar" id="profileTabsBar"></div>
-
-        <!-- Active Box Banner & Mini KPI -->
         <div id="activeProfileBannerWrap"></div>
 
-        <!-- Sticky Action Row for Parts Entry -->
         <div class="xp-sticky-entry" id="indexPartsStickyEntry" style="padding:8px 0 10px; margin-bottom:0;">
           <div class="action-row" style="margin-top:0;">
-            <button class="btn btn-p btn-sm" id="btnAddPart">
-              <svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-              Thêm chi tiết
-            </button>
+            <button class="btn btn-p btn-sm" id="btnAddPart">+ Thêm chi tiết</button>
             <button class="btn btn-soft btn-sm" id="btnQuickExcel">📊 Nhập Excel</button>
-            <button class="btn btn-soft btn-sm" id="btnQuickPaste">📋 Dán từ Excel</button>
-            <button class="btn btn-soft btn-sm xp-sticky-collapsible" id="btnQuickIgs">Nhập .IGS</button>
-            <button class="btn btn-soft btn-sm xp-sticky-collapsible" id="btnRemoveCurrentProfile" style="color:var(--bad);" title="Xóa loại hộp này khỏi bản vẽ">
-              Xóa loại hộp này
-            </button>
+            <button class="btn btn-soft btn-sm" id="btnQuickPaste">📋 Dán Excel</button>
+            <button class="btn btn-soft btn-sm xp-sticky-collapsible" id="btnQuickIgs">📦 .IGS</button>
+            <button class="btn btn-soft btn-sm xp-sticky-collapsible" id="btnRemoveCurrentProfile" style="color:var(--bad);">Xóa quy cách này</button>
             <button class="btn btn-soft btn-sm xp-sticky-collapsible" style="color:var(--bad);margin-left:auto;" id="btnClearAll">Xóa hết</button>
-            <button type="button" class="btn btn-soft btn-sm xp-sticky-mobile-toggle" data-sticky-toggle>Mở rộng ô nhập ▾</button>
+            <button type="button" class="btn btn-soft btn-sm xp-sticky-mobile-toggle" data-sticky-toggle>Mở rộng ▾</button>
           </div>
         </div>
 
-        <!-- Parts Table Responsive Wrapper -->
         <div class="table-responsive parts-table-wrap xp-sticky-table-wrap">
           <div class="parts-header xp-sticky-header-row">
             <span></span>
-            <span>Tên / Vị trí chi tiết</span>
-            <span class="r">Dài (mm)</span>
+            <span>Chi tiết · Quy cách · Hình dáng 2 đầu</span>
+            <span class="r">L<sub>max</sub> (mm)</span>
             <span class="r">SL</span>
-            <span style="text-align:center;">Đầu cắt</span>
-            <span class="r" title="Bề rộng cạnh bị vát mòi 45° (mm)">Mặt vát (mm)</span>
+            <span style="text-align:center;">Kiểu nhanh</span>
+            <span class="r" title="Mặt vát / góc độ">Vát (mm)</span>
             <span></span>
           </div>
-
           <div id="partsList"></div>
         </div>
       </section>
 
-      <!-- Right: Stock Bars & Cutting Settings -->
+      <!-- Right: Stock & Laser Machine Params -->
       <div>
-        <section class="card" aria-label="Cây nguyên và phôi dư">
+        <section class="card" aria-label="Cây phôi nguyên">
           <div class="card-title">
-            <h2 id="stockCardTitle">Cây nguyên &amp; Phôi cắt</h2>
+            <h2 id="stockCardTitle">Cây nguyên &amp; Phôi sẵn</h2>
           </div>
           <p class="card-subtitle" id="stockCardSub">
-            Nhập chiều dài cây nguyên (mặc định 6.000 mm, bỏ trống SL = không giới hạn) hoặc thêm đoạn phôi dư sẵn có để ưu tiên vét trước.
+            Chiều dài cây chuẩn (mặc định 6.000 mm, bỏ trống SL = không giới hạn) và các khúc đề-xê tận dụng.
           </p>
-
           <div class="table-responsive stock-table-wrap">
             <div class="stock-header">
-              <span>Tên cây / Phôi</span>
+              <span>Tên cây phôi</span>
               <span class="r">Dài (mm)</span>
-              <span class="r">Số cây</span>
+              <span class="r">SL</span>
               <span></span>
             </div>
-
             <div id="stockList"></div>
           </div>
-
-          <div style="margin-top: 12px; display:flex; gap:8px; flex-wrap:wrap;">
-            <button class="btn btn-soft btn-sm" id="btnAddStock">
-              <svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-              Thêm cây nguyên / phôi dư
-            </button>
+          <div style="margin-top: 10px; display:flex; gap:8px; flex-wrap:wrap;">
+            <button class="btn btn-soft btn-sm" id="btnAddStock">+ Thêm cây / đề-xê</button>
           </div>
         </section>
 
-        <!-- Cut Settings Card -->
-        <section class="card" aria-label="Cách cắt">
+        <section class="card" aria-label="Thông số máy Laser ống">
           <div class="card-title">
-            <h2>Cách cắt &amp; Máy cắt</h2>
+            <h2>Thông số máy Laser ống</h2>
           </div>
 
           <div class="method-toggle">
-            <button type="button" id="btnMethodSaw">Cắt đá / Cưa đĩa</button>
-            <button type="button" id="btnMethodLaser" class="active">Laser CNC</button>
+            <button type="button" id="btnMethodSaw">Cưa đĩa / Đá cắt</button>
+            <button type="button" id="btnMethodLaser" class="active">Laser CNC Ống</button>
           </div>
 
-          <div class="settings-grid">
+          <div class="settings-grid" style="grid-template-columns:1fr 1fr; gap:10px;">
             <div>
-              <label class="setting-label" for="inpKerf">Hao mạch cắt (mm)</label>
-              <input type="text" id="inpKerf" class="so" value="0">
+              <label class="setting-label" for="inpKerf">Khe hở tách chi tiết (mm)</label>
+              <input type="text" id="inpKerf" class="so" value="2">
             </div>
             <div>
-              <label class="setting-label" for="inpClamp">Kẹp đuôi (mm)</label>
-              <input type="text" id="inpClamp" class="so" value="80">
+              <label class="setting-label" for="inpClamp">Vùng kẹp chấu cặp (mm)</label>
+              <input type="text" id="inpClamp" class="so" value="120" title="Đoạn kẹp mâm cặp ở đuôi cây phôi (thường 120–150mm)">
+            </div>
+            <div>
+              <label class="setting-label" for="inpHeadTrim">Cắt phẳng đầu cây (mm)</label>
+              <input type="text" id="inpHeadTrim" class="so" value="5" title="Đoạn gọt phẳng mép đầu 0mm của cây thép nguyên (thường 5–10mm)">
+            </div>
+            <div id="boxCommonKerf">
+              <label class="setting-label" for="inpCommonKerf">Mạch cắt chung đường (mm)</label>
+              <input type="text" id="inpCommonKerf" class="so" value="0.2" title="Khe hở khi 2 đầu vát khớp khít cắt chung 1 đường">
             </div>
           </div>
 
-          <label class="checkbox-box">
+          <label class="cad-switch-row">
+            <div>
+              <b style="font-size:13px; color:var(--dark);">✨ Bật lồng biên dạng 3D (Xoay trục + Đảo đầu)</b>
+              <div style="font-size:11.5px; color:var(--mut);">Tự tìm góc xoay (36 bước ống tròn / 4 bước vuông / 2 bước chữ nhật) và đảo 180° giảm cây phôi.</div>
+            </div>
             <input type="checkbox" id="chkInterlock" checked>
-            <div class="checkbox-text">
-              <b>Xếp xen kẽ chi tiết cắt ke 45°</b>
-              <small>Hai miếng ke cùng mặt nằm liền nhau, lật 1 miếng thì chung 1 nhát cắt chéo, bớt đúng bề rộng mặt hộp.</small>
-            </div>
           </label>
 
-          <div style="margin-top: 10px;" id="boxGap">
-            <label class="setting-label" for="inpGap">Hở mối xen kẽ an toàn (mm)</label>
-            <input type="text" id="inpGap" class="so" value="0" placeholder="0">
-          </div>
+          <label class="cad-switch-row">
+            <div>
+              <b style="font-size:13px; color:#0369A1;">✂️ Cắt chung đường (Common-line)</b>
+              <div style="font-size:11.5px; color:var(--mut);">Khi 2 đầu khớp khít (lệch ≤ 0.3 mm), dùng chung đường cắt 0.2 mm thay vì cắt tách.</div>
+            </div>
+            <input type="checkbox" id="chkCommonLine" checked>
+          </label>
 
-          <div style="margin-top: 18px;">
+          <div style="margin-top: 16px;">
             <button class="btn btn-cta btn-lg" style="width: 100%;" id="btnCalculate">
-              <svg viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-              TÍNH TOÁN XẾP PHÔI
+              ⚡ TÍNH TOÁN XẾP PHÔI 3D
             </button>
           </div>
         </section>
       </div>
     </div>
 
-    <!-- Print Header -->
+    <!-- Print Fallback Header -->
     <div class="print-header">
-      <div style="display:flex;align-items:center;justify-content:center;gap:14px;margin-bottom:8px;">
-        <img src="logo_an_binh.jpg" alt="Logo An Bình" style="height: 48px; object-fit: contain;">
-        <div style="text-align:left;">
-          <h1 style="font-size:20px;margin:0;color:#0B3B38;">CƠ KHÍ AN BÌNH — xepphoi.cloud</h1>
-          <div style="font-size:13.5px;font-weight:700;color:#0F766E;">BẢNG TỐI ƯU XẾP PHÔI CẮT THÉP HÌNH 1D</div>
-        </div>
-      </div>
-      <p style="color:#666;font-size:13px;" id="printDate"></p>
+      <h1 style="font-size:18px;margin:0;color:#0B3B38;">XẾP PHÔI LASER ỐNG 3D — xepphoi.cloud</h1>
+      <p style="color:#666;font-size:12px;" id="printDate"></p>
     </div>
 
     <!-- Results Section -->
     <div class="results-area" id="resultsSection" style="display: none;">
-      <div class="results-header">
-        <h2>Kết quả tối ưu xếp phôi</h2>
-        <div class="results-actions no-print">
-          <button class="btn btn-soft btn-sm" id="btnCopyZalo">
-            <svg viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-            Chép gửi Zalo
-          </button>
-          <button class="btn btn-soft btn-sm" id="btnPrintPDF">
-            <svg viewBox="0 0 24 24"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
-            In Phiếu Cắt A4
-          </button>
-          <button class="btn btn-p btn-sm" id="btnExportCSV">
-            <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-            Xuất Excel (.xlsx)
-          </button>
+      <!-- Sticky Top Summary Bar -->
+      <div class="sticky-kpi-wrap no-print" id="stickyKpiSummary">
+        <div class="kpi-cards" id="kpiContainer" style="margin-bottom:8px;"></div>
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+          <div class="profile-tabs-bar" id="resultFilterTabs" style="margin-bottom:0;border:0;padding-bottom:0;"></div>
+          <div class="results-actions">
+            <button class="btn btn-soft btn-sm" id="btnCopyZalo">📋 Chép gửi Zalo</button>
+            <button class="btn btn-soft btn-sm" id="btnPrintPDF">🖨️ In Phiếu Cắt A4</button>
+            <button class="btn btn-p btn-sm" id="btnExportCSV">📊 Xuất Excel (.xlsx)</button>
+          </div>
         </div>
       </div>
 
-      <!-- KPI Summary Cards -->
-      <div class="kpi-cards" id="kpiContainer"></div>
-
-      <!-- Warnings container -->
       <div id="warningsContainer"></div>
 
-      <!-- Materials Summary Card (Grouped by Profile) -->
-      <section class="card" style="margin-bottom: 22px;">
-        <div class="card-title">
-          <h2>Tổng hợp cây phôi cần dùng theo quy cách</h2>
+      <!-- Sơ đồ cắt chi tiết từng cây với công cụ tương tác -->
+      <div class="cad-sim-toolbar no-print">
+        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+          <span style="font-size:13.5px; font-weight:800;">📐 Sơ Đồ Cắt Mô Phỏng Thực Tế:</span>
+          <div class="cad-view-pills" id="cadViewModeSwitch" title="Đổi góc chiếu hình học từ mảng 36 điểm">
+            <button type="button" class="cad-view-btn active" data-view="front">Mặt đứng 0°</button>
+            <button type="button" class="cad-view-btn" data-view="top">Mặt bằng 90°</button>
+            <button type="button" class="cad-view-btn" data-view="both">Song song 2 mặt</button>
+          </div>
         </div>
-        <p class="card-subtitle">Số lượng cây nguyên và phôi tận dụng cần chuẩn bị cho bản vẽ.</p>
-        <div id="materialsContainer"></div>
-      </section>
-
-      <!-- Filter Cutting Layout by Profile -->
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;flex-wrap:wrap;gap:10px;">
-        <h2>Sơ đồ cắt chi tiết từng cây</h2>
-        <div class="profile-tabs-bar" id="resultFilterTabs" style="margin-bottom:0;border:0;padding-bottom:0;"></div>
+        <div class="cad-zoom-controls">
+          <label for="rngCadZoom">Phóng to:</label>
+          <input type="range" id="rngCadZoom" min="100" max="400" step="25" value="100">
+          <span id="lblCadZoom" style="min-width:42px; text-align:right;">100%</span>
+        </div>
       </div>
 
-      <!-- Container for Profile-Grouped Patterns -->
+      <!-- Khung Soi Chi Tiết Mối Ghép / Đoạn Ống (Interactive Close-Up Inspector) -->
+      <div id="closeupInspectorPanel" class="closeup-inspector-card no-print" style="display: none;">
+        <div class="closeup-head">
+          <div style="display:flex; align-items:center; gap:8px;">
+            <span style="font-size:18px;">🔍</span>
+            <strong id="inspectorTitle" style="font-size:15px; color:#0B3B38;">Soi chi tiết đoạn cắt &amp; mối lồng 3D</strong>
+          </div>
+          <button type="button" id="btnCloseInspector" class="modal-close" style="font-size:22px; line-height:1;">&times;</button>
+        </div>
+        <div class="closeup-body">
+          <div id="inspectorSvgWrap" style="background:#F8FAFC; border:1px solid #CBD5E1; border-radius:10px; padding:8px; overflow:hidden;"></div>
+          <div id="inspectorMetaGrid" class="inspector-grid"></div>
+        </div>
+      </div>
+
       <div id="patternsContainer"></div>
+
+      <!-- Bảng Tổng Hợp Cây Phôi -->
+      <section class="card" style="margin-top: 20px;">
+        <div class="card-title">
+          <h2>Tổng hợp cây phôi &amp; Hiệu suất cắt</h2>
+        </div>
+        <div id="materialsContainer"></div>
+      </section>
     </div>
   </main>
 
-  <!-- Modal Nhập từ File Excel / CSV -->
+  <!-- Modal Nhập Excel / JSON -->
   <div class="modal-backdrop" id="modalExcel" style="display: none;">
     <div class="modal-box modal-box-lg" style="max-width: 780px;">
       <div class="modal-head">
-        <h3>Nhập danh sách phôi từ Excel (.xlsx, .xls, .csv)</h3>
+        <h3>Nhập danh sách phôi từ Excel (.xlsx, .xls, .csv) hoặc Fusion JSON</h3>
         <button class="modal-close" id="btnCloseExcel">&times;</button>
       </div>
       <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
         <p style="font-size:13px;color:var(--mut);">
-          Hỗ trợ các cột: <b>Quy cách</b>, <b>Tên chi tiết</b>, <b>Chiều dài (mm)</b>, <b>Số lượng</b>, <b>Đầu cắt</b> (Thẳng / Ke 1 / Ke 2), <b>Mặt vát (mm)</b>.
+          Hỗ trợ cột: <b>Quy cách</b>, <b>Tên chi tiết</b>, <b>Chiều dài (mm)</b>, <b>SL</b>, <b>Đầu cắt</b> (Vuông 90° / Vát 30° / Vát 45° / Hàm ếch), hoặc file <code>danh_sach_xep_phoi.json</code>.
         </p>
         <button type="button" class="btn btn-soft btn-sm" id="btnDownloadExcelTemplate">📥 Tải file Excel mẫu</button>
       </div>
 
       <div id="excelDropZone" class="dropzone" style="padding: 20px 16px;">
-        <svg style="width: 38px; height: 38px; stroke: var(--p); fill: none; stroke-width: 1.8; margin: 0 auto 6px; display:block;" viewBox="0 0 24 24">
-          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-          <polyline points="14 2 14 8 20 8"/>
-          <polyline points="16 13 12 17 8 13"/>
-          <line x1="12" y1="9" x2="12" y2="17"/>
-        </svg>
         <div style="font-weight: 700; font-size: 14px; color: var(--dark); margin-bottom: 3px;">
-          Kéo thả file Excel / CSV vào đây hoặc bấm để chọn file
+          Kéo thả file Excel / CSV / JSON vào đây hoặc bấm để chọn file
         </div>
         <div style="font-size: 12px; color: var(--mut);" id="excelFileLabel">
-          Chấp nhận .xlsx, .xls, .csv
+          Chấp nhận .xlsx, .xls, .csv, .json
         </div>
-        <input type="file" id="inpExcelFile" accept=".xlsx,.xls,.csv" style="display: none;">
+        <input type="file" id="inpExcelFile" accept=".xlsx,.xls,.csv,.json" style="display: none;">
       </div>
 
       <div id="excelPreviewWrap" style="display: none; margin-top: 12px;">
@@ -404,9 +375,9 @@
         <button class="modal-close" id="btnClosePaste">&times;</button>
       </div>
       <p style="font-size:13.5px;color:var(--mut);margin-bottom:10px;">
-        Copy các dòng từ Excel (<b>Tên/Quy cách</b>, <b>Chiều dài</b>, <b>SL</b>, <b>Đầu cắt</b>, <b>Mặt vát</b>) rồi dán vào đây, hoặc gõ nhanh từng dòng:
+        Copy các dòng từ Excel (<b>Quy cách</b>, <b>Tên chi tiết</b>, <b>Dài</b>, <b>SL</b>, <b>Đầu cắt</b>) rồi dán vào đây:
       </p>
-      <textarea id="txtPaste" rows="8" placeholder="Ví dụ dán từ Excel:&#10;Hộp 30x30x1.8&#9;Thanh giằng&#9;835&#9;4&#9;ke1&#9;30&#10;Thanh xà&#9;1100&#9;2&#9;ke&#9;30&#10;1040x3&#10;453x1"></textarea>
+      <textarea id="txtPaste" rows="8" placeholder="Ví dụ dán từ Excel:&#10;Hộp 40x80x2.0&#9;Thanh giằng&#9;1200&#9;4&#9;ke&#9;80&#10;1040x3&#10;453x1"></textarea>
       <div id="pasteImportModeBar" class="import-mode-bar" style="display: none;">
         <span style="font-weight:700; color:#92400E;">Khi bảng đang có dữ liệu:</span>
         <label><input type="radio" name="pasteImportMode" value="merge" checked> ➕ Gộp thêm</label>
@@ -419,7 +390,7 @@
     </div>
   </div>
 
-  <!-- Modal Nhập file .IGS Cắt Ống -->
+  <!-- Modal Nhập file .IGS -->
   <div class="modal-backdrop" id="modalIgs" style="display: none;">
     <div class="modal-box" style="max-width: 680px;">
       <div class="modal-head">
@@ -427,45 +398,25 @@
         <button class="modal-close" id="btnCloseIgs">&times;</button>
       </div>
       <p style="font-size:13px;color:var(--mut);margin-bottom:12px;">
-        Đọc hình học 3D từ file <b>.igs</b>: tự nhận diện quy cách hộp, độ dày, chiều dài và góc vát mòi 45°.
+        Đọc hình học 3D từ file <b>.igs</b>: tự nhận diện quy cách hộp, chiều dài và góc vát.
       </p>
-
       <div id="igsDropZone" class="dropzone">
-        <svg style="width: 44px; height: 44px; stroke: var(--p); fill: none; stroke-width: 1.8; margin: 0 auto 8px; display:block;" viewBox="0 0 24 24">
-          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-          <polyline points="17 8 12 3 7 8"/>
-          <line x1="12" y1="3" x2="12" y2="15"/>
-        </svg>
-        <div style="font-weight: 700; font-size: 14.5px; color: var(--dark); margin-bottom: 4px;">
-          Kéo thả các file .IGS vào đây
-        </div>
-        <div style="font-size: 12.5px; color: var(--mut);">
-          hoặc <span style="color: var(--p); text-decoration: underline; font-weight: 600;">bấm vào đây để chọn nhiều file .IGS cùng lúc</span>
-        </div>
+        <div style="font-weight: 700; font-size: 14.5px; color: var(--dark); margin-bottom: 4px;">Kéo thả các file .IGS vào đây</div>
+        <div style="font-size: 12.5px; color: var(--mut);">hoặc bấm để chọn nhiều file .IGS</div>
         <input type="file" id="inpIgsFiles" multiple accept=".igs,.iges" style="display: none;">
       </div>
-
       <div id="igsPreviewWrap" style="display: none; margin-top: 14px;">
-        <div style="font-weight: 700; font-size: 13px; color: var(--dark); margin-bottom: 6px; display:flex; justify-content:space-between; align-items:center;">
-          <span>Chi tiết đã nhận diện từ file .IGS:</span>
+        <div style="font-weight: 700; font-size: 13px; color: var(--dark); margin-bottom: 6px; display:flex; justify-content:space-between;">
+          <span>Chi tiết đã nhận diện:</span>
           <span id="igsCountBadge" style="color:var(--p); font-size:12px; font-weight:700;">0 chi tiết</span>
         </div>
-        <div style="display:grid; grid-template-columns: 1fr 130px 85px 75px 65px; gap:8px; padding:6px 12px; background:#F1F5F9; border-radius:6px 6px 0 0; font-size:11.5px; font-weight:700; color:var(--mut);">
-          <span>Tên file / Chi tiết</span>
-          <span>Loại hộp</span>
-          <span style="text-align:right;">Dài (mm)</span>
-          <span style="text-align:center;">Đầu cắt</span>
-          <span style="text-align:right;">SL</span>
-        </div>
-        <div id="igsPreviewList" style="max-height: 220px; overflow-y: auto; border: 1px solid var(--edge); border-top:none; border-radius: 0 0 8px 8px; background: #FFFFFF; font-size: 12.5px;"></div>
+        <div id="igsPreviewList" style="max-height: 220px; overflow-y: auto; border: 1px solid var(--edge); border-radius: 8px; background: #fff; font-size: 12.5px;"></div>
       </div>
-
       <div id="igsImportModeBar" class="import-mode-bar" style="display: none;">
         <span style="font-weight:700; color:#92400E;">Khi bảng đang có dữ liệu:</span>
         <label><input type="radio" name="igsImportMode" value="merge" checked> ➕ Gộp thêm</label>
         <label><input type="radio" name="igsImportMode" value="replace"> 🔄 Thay thế danh sách</label>
       </div>
-
       <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:16px;">
         <button class="btn btn-soft btn-sm" id="btnCancelIgs">Đóng</button>
         <button class="btn btn-p btn-sm" id="btnApplyIgs" disabled style="opacity: 0.5;">+ Nạp vào bản vẽ tối ưu</button>
@@ -473,7 +424,7 @@
     </div>
   </div>
 
-  <!-- Modal Nạp từ Fusion 360 (JSON dự phòng) -->
+  <!-- Modal Nạp file Fusion 360 JSON -->
   <div class="modal-backdrop" id="modalFusion" style="display: none;">
     <div class="modal-box" style="max-width: 600px;">
       <div class="modal-head">
@@ -484,15 +435,8 @@
         Chọn hoặc kéo thả file <b>danh_sach_xep_phoi.json</b> (nằm trong thư mục xuất <code>.igs</code> từ Fusion 360):
       </p>
       <div id="fusionDropZone" class="dropzone" style="padding: 24px 16px;">
-        <svg style="width: 38px; height: 38px; stroke: var(--p); fill: none; stroke-width: 1.8; margin: 0 auto 8px; display:block;" viewBox="0 0 24 24">
-          <circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>
-        </svg>
-        <div style="font-weight: 700; font-size: 14px; color: var(--dark); margin-bottom: 4px;">
-          Bấm để chọn file danh_sach_xep_phoi.json
-        </div>
-        <div style="font-size: 12px; color: var(--mut);">
-          (Tự động nhận diện toàn bộ quy cách, chiều dài, số lượng và góc vát 45°)
-        </div>
+        <div style="font-weight: 700; font-size: 14px; color: var(--dark); margin-bottom: 4px;">Bấm để chọn file danh_sach_xep_phoi.json</div>
+        <div style="font-size: 12px; color: var(--mut);">Đầy đủ biên dạng 36 điểm 2 đầu, tiết diện &amp; góc cắt từ Fusion 360</div>
         <input type="file" id="inpFusionFile" accept=".json" style="display: none;">
       </div>
       <div id="fusionImportModeBar" class="import-mode-bar" style="display: none;">
@@ -506,7 +450,6 @@
     </div>
   </div>
 
-  <!-- Toast Notification -->
   <div id="toast">Thông báo</div>
 
   <script src="js/index/state.js"></script>

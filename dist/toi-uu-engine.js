@@ -1064,30 +1064,813 @@
     return { bars, unfulfilled, usedCounts };
   }
 
+  // ---------- CẤP ĐỘ 3: GHÉP LỒNG BIÊN DẠNG 3D (36 ĐIỂM + XOAY TRỤC + ĐẢO ĐẦU + 2-OPT) ----------
+  const N_CONTOUR = 36;
+  const round2 = v => Math.round((Number(v) || 0) * 100) / 100;
+  const zeroProfile = () => new Array(N_CONTOUR).fill(0);
+
+  function normalizeEndArray(arr) {
+    if (!Array.isArray(arr) || arr.length !== N_CONTOUR) return zeroProfile();
+    const out = new Array(N_CONTOUR);
+    for (let k = 0; k < N_CONTOUR; k++) {
+      const v = Math.floor(Number(arr[k]) || 0);
+      out[k] = v > 0 ? v : 0;
+    }
+    return out;
+  }
+
+  function parseSectionDims(profile, wExplicit, hExplicit, tExplicit) {
+    let w = Number(wExplicit) || 0;
+    let h = Number(hExplicit) || 0;
+    let t = Number(tExplicit) || 0;
+    const s = String(profile || '');
+    if (!(w > 0 && h > 0)) {
+      const mBox = s.match(/(\d+(?:[.,]\d+)?)\s*[xX\*×]\s*(\d+(?:[.,]\d+)?)(?:\s*[xX\*×]\s*(\d+(?:[.,]\d+)?))?/);
+      if (mBox) {
+        const a = parseFloat(mBox[1].replace(',', '.')) || 30;
+        const b = parseFloat(mBox[2].replace(',', '.')) || 30;
+        if (!w) w = Math.max(a, b);
+        if (!h) h = Math.min(a, b);
+        if (!t && mBox[3]) t = parseFloat(mBox[3].replace(',', '.')) || 1.5;
+      } else {
+        const mR = s.match(/(?:Ống|Ong|Phi|Ø|D)\s*(\d+(?:[.,]\d+)?)(?:\s*[xX\*×]\s*(\d+(?:[.,]\d+)?))?/i);
+        if (mR) {
+          const d = parseFloat(mR[1].replace(',', '.')) || 30;
+          if (!w) w = d;
+          if (!h) h = d;
+          if (!t && mR[2]) t = parseFloat(mR[2].replace(',', '.')) || 1.4;
+        }
+      }
+    }
+    return { w: w || 30, h: h || w || 30, t: t || 1.5 };
+  }
+
+  function inferSectionType(profile, w, h, explicitSt) {
+    if (explicitSt === 'round' || explicitSt === 'square' || explicitSt === 'rect' || explicitSt === 'other') {
+      return explicitSt;
+    }
+    const p = String(profile || '');
+    if (/ống|ong|phi|ø|\bd\s*\d+/i.test(p)) return 'round';
+    if (/thép\s*[vuic]|chữ\s*[uvci]|\b[vuic]\d+/i.test(p)) return 'other';
+    const dims = parseSectionDims(profile, w, h, 0);
+    if (Math.abs(dims.w - dims.h) <= 1.2) return 'square';
+    return 'rect';
+  }
+
+  function getValidRotSteps(sectionType, symmetric180) {
+    if (sectionType === 'round') {
+      const steps = [];
+      for (let r = 0; r < N_CONTOUR; r++) steps.push(r);
+      return steps;
+    }
+    if (sectionType === 'square') return [0, 9, 18, 27];
+    if (sectionType === 'rect') return [0, 18];
+    return symmetric180 ? [0, 18] : [0];
+  }
+
+  /**
+   * Tự sinh mảng biên dạng 36 điểm (đơn vị 0.1mm, làm tròn xuống Math.floor an toàn)
+   * cho chi tiết nhập tay hoặc nhập từ Excel:
+   * - type: 'flat' | 'miter' | 'saddle'
+   * - angleDeg: góc vát (độ so với mặt vuông 90°, vd 15, 22.5, 30, 45, 60)
+   * - dimH, dimW: kích thước 2 cạnh tiết diện (mm)
+   */
+  function synthesizeEndProfile(type, angleDeg, dimH, dimW, options) {
+    const opts = options || {};
+    const kind = String(type || 'flat').toLowerCase();
+    if (kind === 'flat' || kind === 'thang' || kind === 'vuong' || kind === '90' || !kind) {
+      return zeroProfile();
+    }
+    const w = Math.max(1, Number(dimW) || Number(dimH) || 40);
+    const h = Math.max(1, Number(dimH) || w);
+    const st = opts.sectionType || (opts.isRound ? 'round' : (Math.abs(w - h) <= 1.2 ? 'square' : 'rect'));
+    const out = new Array(N_CONTOUR);
+
+    if (kind === 'saddle' || kind === 'ham_ech' || kind === 'cope') {
+      const depth = Math.max(0.5, Number(opts.depthMm) || (w * 0.45));
+      const offsetRad = ((Number(opts.offsetDeg) || 0) * Math.PI) / 180;
+      for (let k = 0; k < N_CONTOUR; k++) {
+        const phi = (k * 10 * Math.PI) / 180 - offsetRad;
+        out[k] = Math.max(0, Math.floor(depth * Math.pow(Math.cos(phi), 2) * 10));
+      }
+      return out;
+    }
+
+    // Miter bevel at angleDeg (slope along axis 'x' -> dimW, or 'y' -> dimH)
+    const ang = Math.max(0, Math.min(78, Number(angleDeg) || 45));
+    if (ang < 0.5) return zeroProfile();
+    const axis = opts.axis === 'y' ? 'y' : 'x';
+    const invert = Boolean(opts.invert);
+    const cutSpan = axis === 'y' ? h : w;
+    const totalDepth = cutSpan * Math.tan((ang * Math.PI) / 180);
+
+    for (let k = 0; k < N_CONTOUR; k++) {
+      const phi = (k * 10 * Math.PI) / 180;
+      const c = Math.cos(phi), s = Math.sin(phi);
+      let coordNorm = axis === 'y' ? s : c;
+      if (st !== 'round') {
+        const lam = 1 / Math.max(Math.abs(c) / (w / 2), Math.abs(s) / (h / 2), 1e-6);
+        coordNorm = axis === 'y'
+          ? Math.max(-1, Math.min(1, (s * lam) / (h / 2)))
+          : Math.max(-1, Math.min(1, (c * lam) / (w / 2)));
+      }
+      if (invert) coordNorm = -coordNorm;
+      const u = (1 - coordNorm) * 0.5; // 0 tại mép nhô dài nhất, 1 tại mép thụt sâu nhất
+      out[k] = Math.max(0, Math.floor(totalDepth * u * 10 + 1e-9));
+    }
+    return out;
+  }
+
+  function resolvePieceEndProfiles(part) {
+    const dims = parseSectionDims(part.profile, part.w, part.h, part.t);
+    const st = inferSectionType(part.profile, dims.w, dims.h, part.st || part.sectionType);
+    let lp = Array.isArray(part.lp) && part.lp.length === N_CONTOUR ? normalizeEndArray(part.lp) : null;
+    let rp = Array.isArray(part.rp) && part.rp.length === N_CONTOUR ? normalizeEndArray(part.rp) : null;
+
+    const buildFromDesc = (desc, isRight) => {
+      if (!desc) return null;
+      if (typeof desc === 'object') {
+        const cutSpan = desc.face === 'narrow' ? Math.min(dims.w, dims.h) : Math.max(dims.w, dims.h);
+        return synthesizeEndProfile(desc.type || 'flat', desc.angleDeg, cutSpan, cutSpan, {
+          axis: desc.axis || 'x',
+          invert: Boolean(desc.invert),
+          depthMm: desc.depthMm,
+          offsetDeg: desc.offsetDeg,
+          sectionType: st
+        });
+      }
+      return null;
+    };
+
+    if (!lp && part.cutL) lp = buildFromDesc(part.cutL, false);
+    if (!rp && part.cutR) rp = buildFromDesc(part.cutR, true);
+
+    if (!lp && !rp) {
+      const style = part.endStyle || part.end_style || 'thang';
+      const matW = parseMat(part.mat) || Math.max(dims.w, dims.h);
+      if (style === 'ke' && matW > 0) {
+        lp = synthesizeEndProfile('miter', 45, matW, matW, { axis: 'x', invert: false, sectionType: st });
+        rp = synthesizeEndProfile('miter', 45, matW, matW, { axis: 'x', invert: false, sectionType: st });
+      } else if (style === 'ke1' && matW > 0) {
+        lp = zeroProfile();
+        rp = synthesizeEndProfile('miter', 45, matW, matW, { axis: 'x', invert: false, sectionType: st });
+      }
+    }
+
+    return {
+      st,
+      w: dims.w,
+      h: dims.h,
+      t: dims.t,
+      lp: lp || zeroProfile(),
+      rp: rp || zeroProfile()
+    };
+  }
+
+  /**
+   * Xoay & đảo đầu biên dạng 36 điểm:
+   * - flip = false: dịch vòng theo rotStep
+   * - flip = true (đảo 180°): newL[k] = oldR[(36 - k) % 36], newR[k] = oldL[(36 - k) % 36], rồi dịch vòng rotStep
+   */
+  function getOrientedProfile(part, flip, rotStep) {
+    const step = ((Math.round(rotStep || 0) % N_CONTOUR) + N_CONTOUR) % N_CONTOUR;
+    const rawL = normalizeEndArray(part.lp);
+    const rawR = normalizeEndArray(part.rp);
+    const baseL = new Array(N_CONTOUR);
+    const baseR = new Array(N_CONTOUR);
+
+    if (flip) {
+      for (let k = 0; k < N_CONTOUR; k++) {
+        const mk = (N_CONTOUR - k) % N_CONTOUR;
+        baseL[k] = rawR[mk];
+        baseR[k] = rawL[mk];
+      }
+    } else {
+      for (let k = 0; k < N_CONTOUR; k++) {
+        baseL[k] = rawL[k];
+        baseR[k] = rawR[k];
+      }
+    }
+
+    if (step === 0) return { lp: baseL, rp: baseR, flip: Boolean(flip), rotStep: 0 };
+
+    const outL = new Array(N_CONTOUR);
+    const outR = new Array(N_CONTOUR);
+    for (let k = 0; k < N_CONTOUR; k++) {
+      const src = (k - step + N_CONTOUR) % N_CONTOUR;
+      outL[k] = baseL[src];
+      outR[k] = baseR[src];
+    }
+    return { lp: outL, rp: outR, flip: Boolean(flip), rotStep: step };
+  }
+
+  /**
+   * Tính độ lồng cực đại không cắt phạm giữa đầu phải thanh A và đầu trái thanh B.
+   */
+  function calcInterlock(rightProfileA, leftProfileB, options) {
+    const opts = options || {};
+    const rA = rightProfileA || zeroProfile();
+    const lB = leftProfileB || zeroProfile();
+    let minGapTenth = Infinity;
+    let maxGapTenth = -Infinity;
+
+    for (let k = 0; k < N_CONTOUR; k++) {
+      const gTenth = (rA[k] || 0) + (lB[k] || 0);
+      if (gTenth < minGapTenth) minGapTenth = gTenth;
+      if (gTenth > maxGapTenth) maxGapTenth = gTenth;
+    }
+
+    const rawOverlap = Math.max(0, round2(minGapTenth / 10));
+    const maxGap = Math.max(0, round2(maxGapTenth / 10));
+    const kerf = opts.kerf != null ? Number(opts.kerf) : 2;
+    const commonKerf = opts.commonKerf != null ? Number(opts.commonKerf) : 0.2;
+    const allowCommon = Boolean(opts.commonLine);
+    const isCommonLine = allowCommon && rawOverlap > 0.5 && (maxGap - rawOverlap) <= 0.301;
+    const effectiveKerf = isCommonLine ? commonKerf : kerf;
+    const savedMm = round2(rawOverlap + (isCommonLine ? Math.max(0, kerf - commonKerf) : 0));
+
+    return { rawOverlap, maxGap, effectiveKerf, isCommonLine, savedMm };
+  }
+
+  function buildUniqueOrientations(piece, interlockEnabled) {
+    if (!interlockEnabled) {
+      const ori0 = getOrientedProfile(piece, false, 0);
+      return [{ flip: false, rotStep: 0, lp: ori0.lp, rp: ori0.rp }];
+    }
+    const rotSteps = getValidRotSteps(piece.st, Boolean(piece.symmetric180));
+    const flips = piece.noFlip ? [false] : [false, true];
+    const out = [];
+    const seen = new Set();
+
+    flips.forEach(flip => {
+      rotSteps.forEach(rotStep => {
+        const ori = getOrientedProfile(piece, flip, rotStep);
+        const sig = ori.lp.join(',') + '|' + ori.rp.join(',');
+        if (!seen.has(sig)) {
+          seen.add(sig);
+          out.push(ori);
+        }
+      });
+    });
+    return out;
+  }
+
+  function evalChainSequence(itemsWithOri, opts) {
+    const headTrim = Number(opts.headTrim || 0);
+    const interlockOn = Boolean(opts.interlock);
+    const kerf = Number(opts.kerf || 0);
+    let x = headTrim;
+    let maxEnd = headTrim;
+    let totalOverlap = 0;
+    let totalEffectiveKerf = 0;
+    let totalCommonSaving = 0;
+    const placed = [];
+
+    for (let i = 0; i < itemsWithOri.length; i++) {
+      const entry = itemsWithOri[i];
+      const piece = entry.piece;
+      const ori = entry.ori;
+      let link = { rawOverlap: 0, maxGap: 0, effectiveKerf: kerf, isCommonLine: false, savedMm: 0 };
+
+      if (i > 0) {
+        const prevEntry = itemsWithOri[i - 1];
+        if (interlockOn) {
+          link = calcInterlock(prevEntry.ori.rp, ori.lp, opts);
+        }
+        x = x + prevEntry.piece.length - link.rawOverlap + link.effectiveKerf;
+        totalOverlap += link.rawOverlap;
+        totalEffectiveKerf += link.effectiveKerf;
+        if (link.isCommonLine) {
+          totalCommonSaving += Math.max(0, kerf - link.effectiveKerf);
+        }
+      }
+
+      const xStart = round2(x);
+      const xEnd = round2(x + piece.length);
+      if (xEnd > maxEnd) maxEnd = xEnd;
+
+      placed.push({
+        piece,
+        ori,
+        xStart,
+        xEnd,
+        overlapPrevMm: i > 0 ? link.rawOverlap : 0,
+        effectiveKerfPrev: i > 0 ? link.effectiveKerf : 0,
+        isCommonLinePrev: i > 0 ? link.isCommonLine : false,
+        savedPrevMm: i > 0 ? link.savedMm : 0
+      });
+    }
+
+    const barUsed = round2(maxEnd);
+    const cutTotal = round2(itemsWithOri.reduce((a, e) => a + e.piece.length, 0));
+    const savedTotal = round2(totalOverlap + totalCommonSaving);
+    return { placed, barUsed, cutTotal, totalOverlap: round2(totalOverlap), totalEffectiveKerf: round2(totalEffectiveKerf), savedTotal };
+  }
+
+  // Viterbi DP: tìm tổ hợp (flip, rotStep) tối ưu toàn cục cho một chuỗi chi tiết đã sắp thứ tự
+  function optimizeOrientationsViterbi(orderedPieces, opts) {
+    const n = orderedPieces.length;
+    if (!n) return { seq: [], barUsed: opts.headTrim || 0, savedTotal: 0, placed: [] };
+    if (!opts.interlock) {
+      const seq = orderedPieces.map(piece => ({ piece, ori: piece.orientations[0] }));
+      return Object.assign({ seq }, evalChainSequence(seq, opts));
+    }
+
+    const headTrim = Number(opts.headTrim || 0);
+    const kerf = Number(opts.kerf || 0);
+    const dpCost = [];
+    const parentIdx = [];
+
+    const oriPenalty = (ori, posIdx) => ((n - posIdx) / n) * ((ori.flip ? 0.002 : 0) + (ori.rotStep ? 0.001 : 0));
+    const firstOris = orderedPieces[0].orientations;
+    dpCost.push(firstOris.map(ori => headTrim + orderedPieces[0].length + oriPenalty(ori, 0)));
+    parentIdx.push(firstOris.map(() => -1));
+
+    for (let i = 1; i < n; i++) {
+      const prevOris = orderedPieces[i - 1].orientations;
+      const curOris = orderedPieces[i].orientations;
+      const prevCosts = dpCost[i - 1];
+      const curCosts = new Array(curOris.length).fill(Infinity);
+      const curParents = new Array(curOris.length).fill(0);
+
+      for (let b = 0; b < curOris.length; b++) {
+        const oriB = curOris[b];
+        let bestVal = Infinity;
+        let bestPrev = 0;
+        for (let a = 0; a < prevOris.length; a++) {
+          const link = calcInterlock(prevOris[a].rp, oriB.lp, opts);
+          const stepCost = orderedPieces[i].length - link.rawOverlap + link.effectiveKerf + oriPenalty(oriB, i);
+          const candCost = prevCosts[a] + stepCost;
+          if (candCost < bestVal - 1e-6) {
+            bestVal = candCost;
+            bestPrev = a;
+          }
+        }
+        curCosts[b] = bestVal;
+        curParents[b] = bestPrev;
+      }
+      dpCost.push(curCosts);
+      parentIdx.push(curParents);
+    }
+
+    const lastCosts = dpCost[n - 1];
+    let bestLast = 0;
+    for (let b = 1; b < lastCosts.length; b++) {
+      if (lastCosts[b] < lastCosts[bestLast]) bestLast = b;
+    }
+
+    const chosenIdx = new Array(n);
+    chosenIdx[n - 1] = bestLast;
+    for (let i = n - 1; i >= 1; i--) {
+      chosenIdx[i - 1] = parentIdx[i][chosenIdx[i]];
+    }
+
+    const seq = orderedPieces.map((piece, i) => ({ piece, ori: piece.orientations[chosenIdx[i]] }));
+    const ev = evalChainSequence(seq, opts);
+    return Object.assign({ seq }, ev);
+  }
+
+  // Stage 2 trong từng cây: hoán đổi vị trí / đảo đoạn con (2-opt) + Viterbi xoay/đảo tối ưu
+  function optimizeSingleBarOrder(piecesList, usableLength, opts) {
+    let bestPieces = piecesList.slice();
+    let bestEval = optimizeOrientationsViterbi(bestPieces, opts);
+    if (bestPieces.length <= 1 || !opts.interlock) return bestEval;
+
+    let improved = true;
+    let pass = 0;
+    while (improved && pass < 8) {
+      improved = false;
+      pass++;
+      const n = bestPieces.length;
+      for (let i = 0; i < n; i++) {
+        for (let j = i + 1; j < n; j++) {
+          // Thử hoán đổi 2 phần tử
+          const swapped = bestPieces.slice();
+          const tmp = swapped[i]; swapped[i] = swapped[j]; swapped[j] = tmp;
+          const evSwap = optimizeOrientationsViterbi(swapped, opts);
+          if (evSwap.barUsed < bestEval.barUsed - 0.01) {
+            bestPieces = swapped;
+            bestEval = evSwap;
+            improved = true;
+            continue;
+          }
+          // Thử 2-opt đảo đoạn [i..j]
+          if (j - i >= 2) {
+            const rev = bestPieces.slice(0, i).concat(bestPieces.slice(i, j + 1).reverse(), bestPieces.slice(j + 1));
+            const evRev = optimizeOrientationsViterbi(rev, opts);
+            if (evRev.barUsed < bestEval.barUsed - 0.01) {
+              bestPieces = rev;
+              bestEval = evRev;
+              improved = true;
+            }
+          }
+        }
+      }
+    }
+    return bestEval;
+  }
+
+  function solveProfile3D(profilePieces, rows, kerf, interlock, gap, opts3D) {
+    const headTrim = Number(opts3D.headTrim || 0);
+    const commonLine = Boolean(opts3D.commonLine);
+    const commonKerf = opts3D.commonKerf != null ? Number(opts3D.commonKerf) : 0.2;
+    const deadline = opts3D.deadline || (Date.now() + 300);
+    const calcOpts = { headTrim, interlock, kerf, gap, commonLine, commonKerf };
+
+    const enriched = profilePieces.map((raw, idx) => {
+      const dims = resolvePieceEndProfiles(raw);
+      const pObj = {
+        uid: idx,
+        label: raw.label || '',
+        profile: raw.profile || 'Chung',
+        length: Number(raw.length),
+        endStyle: raw.endStyle || raw.end_style || 'thang',
+        mat: dims.w,
+        st: dims.st,
+        w: dims.w,
+        h: dims.h,
+        t: dims.t,
+        lp: dims.lp,
+        rp: dims.rp,
+        symmetric180: Boolean(raw.symmetric180),
+        noFlip: Boolean(raw.noFlip)
+      };
+      pObj.orientations = buildUniqueOrientations(pObj, interlock);
+      pObj.maxBevelDepth = Math.max(0, ...pObj.lp, ...pObj.rp) / 10;
+      return pObj;
+    });
+
+    const finiteRows = [];
+    const unlimitedRows = [];
+    rows.forEach((sd, i) => {
+      if (sd.qty !== null && sd.qty !== undefined) {
+        for (let k = 0; k < sd.qty; k++) finiteRows.push({ ridx: i, sd });
+      } else {
+        unlimitedRows.push({ ridx: i, sd });
+      }
+    });
+    finiteRows.sort((a, b) => (a.sd.priority - b.sd.priority) || (a.sd.usableLength - b.sd.usableLength));
+    unlimitedRows.sort((a, b) => (a.sd.priority - b.sd.priority) || (b.sd.usableLength - a.sd.usableLength));
+
+    function buildWithStrategy(mode) {
+      const pool = enriched.slice().sort((a, b) => {
+        if (mode === 'bevel_first') {
+          const ba = a.maxBevelDepth > 0.2 ? 1 : 0, bb = b.maxBevelDepth > 0.2 ? 1 : 0;
+          if (ba !== bb) return bb - ba;
+        }
+        return b.length - a.length;
+      });
+      const finiteAvail = finiteRows.slice();
+      const unfulfilled = [];
+      const rawBars = [];
+
+      while (pool.length) {
+        let binChoice = null;
+        if (finiteAvail.length) {
+          const maxLen = Math.max(...pool.map(p => p.length));
+          const fitIdx = finiteAvail.findIndex(f => headTrim + maxLen <= f.sd.usableLength + 0.01);
+          if (fitIdx >= 0) {
+            binChoice = finiteAvail.splice(fitIdx, 1)[0];
+          } else {
+            const anyFitIdx = finiteAvail.findIndex(f => pool.some(p => headTrim + p.length <= f.sd.usableLength + 0.01));
+            if (anyFitIdx >= 0) binChoice = finiteAvail.splice(anyFitIdx, 1)[0];
+          }
+        }
+        if (!binChoice) {
+          const maxFitUnlim = unlimitedRows.find(u => pool.some(p => headTrim + p.length <= u.sd.usableLength + 0.01));
+          binChoice = maxFitUnlim;
+        }
+        if (!binChoice) {
+          pool.forEach(p => unfulfilled.push({ length: p.length, label: p.label }));
+          break;
+        }
+
+        const usable = binChoice.sd.usableLength;
+        const seedIdx = pool.findIndex(p => headTrim + p.length <= usable + 0.01);
+        if (seedIdx < 0) {
+          const bad = pool.shift();
+          unfulfilled.push({ length: bad.length, label: bad.label });
+          continue;
+        }
+
+        const barPieces = [pool.splice(seedIdx, 1)[0]];
+        let curEval = optimizeOrientationsViterbi(barPieces, calcOpts);
+
+        // Tham lam xây chuỗi xét ghép đầu phải hoặc đầu trái để tối đa hóa độ lồng
+        while (pool.length && Date.now() <= deadline) {
+          const remSpace = usable - curEval.barUsed;
+          let bestCand = null;
+
+          const firstPlaced = curEval.placed[0];
+          const lastPlaced = curEval.placed[curEval.placed.length - 1];
+
+          for (let i = 0; i < pool.length; i++) {
+            const candPiece = pool[i];
+            if (candPiece.length - candPiece.maxBevelDepth * 2 > remSpace + kerf + 0.5) continue;
+
+            for (let oi = 0; oi < candPiece.orientations.length; oi++) {
+              const candOri = candPiece.orientations[oi];
+
+              // Thử nối vào đuôi phải
+              const linkRight = interlock ? calcInterlock(lastPlaced.ori.rp, candOri.lp, calcOpts) : { rawOverlap: 0, effectiveKerf: kerf, savedMm: 0 };
+              const addCostRight = candPiece.length - linkRight.rawOverlap + linkRight.effectiveKerf;
+              if (addCostRight <= remSpace + 0.01) {
+                const scoreR = linkRight.savedMm * 4 + candPiece.length * 0.05;
+                if (!bestCand || scoreR > bestCand.score + 1e-6) {
+                  bestCand = { poolIdx: i, pos: 'append', ori: candOri, score: scoreR };
+                }
+              }
+
+              // Thử nối vào đầu trái
+              if (interlock && candPiece.maxBevelDepth > 0.2) {
+                const linkLeft = calcInterlock(candOri.rp, firstPlaced.ori.lp, calcOpts);
+                const addCostLeft = candPiece.length - linkLeft.rawOverlap + linkLeft.effectiveKerf;
+                if (addCostLeft <= remSpace + 0.01) {
+                  const scoreL = linkLeft.savedMm * 4 + candPiece.length * 0.05;
+                  if (!bestCand || scoreL > bestCand.score + 1e-6) {
+                    bestCand = { poolIdx: i, pos: 'prepend', ori: candOri, score: scoreL };
+                  }
+                }
+              }
+            }
+          }
+
+          if (!bestCand) break;
+          const chosenPiece = pool.splice(bestCand.poolIdx, 1)[0];
+          if (bestCand.pos === 'prepend') barPieces.unshift(chosenPiece);
+          else barPieces.push(chosenPiece);
+          curEval = optimizeOrientationsViterbi(barPieces, calcOpts);
+          if (curEval.barUsed > usable + 0.01) {
+            // Rollback if rare global bound exceeds
+            if (bestCand.pos === 'prepend') barPieces.shift();
+            else barPieces.pop();
+            pool.push(chosenPiece);
+            curEval = optimizeOrientationsViterbi(barPieces, calcOpts);
+            break;
+          }
+        }
+
+        const finalEv = optimizeSingleBarOrder(barPieces, usable, calcOpts);
+        rawBars.push({ ridx: binChoice.ridx, sd: binChoice.sd, pieces: barPieces, ev: finalEv });
+      }
+
+      // Giai đoạn 2 liên cây: dồn phôi từ cây dư nhiều sang cây trước để giảm số cây
+      let consolidated = true;
+      let iter = 0;
+      while (consolidated && iter < 6 && Date.now() <= deadline) {
+        consolidated = false;
+        iter++;
+        for (let srcIdx = rawBars.length - 1; srcIdx >= 1; srcIdx--) {
+          const srcBar = rawBars[srcIdx];
+          for (let pi = srcBar.pieces.length - 1; pi >= 0; pi--) {
+            const moving = srcBar.pieces[pi];
+            let moved = false;
+            for (let dstIdx = 0; dstIdx < rawBars.length; dstIdx++) {
+              if (dstIdx === srcIdx) continue;
+              const dstBar = rawBars[dstIdx];
+              const trialPieces = dstBar.pieces.concat([moving]);
+              const evTrial = optimizeSingleBarOrder(trialPieces, dstBar.sd.usableLength, calcOpts);
+              if (evTrial.barUsed <= dstBar.sd.usableLength + 0.01) {
+                if (srcBar.pieces.length === 1 || evTrial.savedTotal >= dstBar.ev.savedTotal) {
+                  dstBar.pieces = trialPieces;
+                  dstBar.ev = evTrial;
+                  srcBar.pieces.splice(pi, 1);
+                  if (srcBar.pieces.length === 0) {
+                    rawBars.splice(srcIdx, 1);
+                  } else {
+                    srcBar.ev = optimizeSingleBarOrder(srcBar.pieces, srcBar.sd.usableLength, calcOpts);
+                  }
+                  consolidated = true;
+                  moved = true;
+                  break;
+                }
+              }
+            }
+            if (moved) break;
+          }
+        }
+      }
+
+      const totalSavedMm = round2(rawBars.reduce((a, b) => a + b.ev.savedTotal, 0));
+      const totalWaste = round2(rawBars.reduce((a, b) => a + Math.max(0, b.sd.usableLength - b.ev.barUsed), 0));
+      return { rawBars, unfulfilled, totalSavedMm, totalWaste };
+    }
+
+    let bestPlan = buildWithStrategy('longest_first');
+    if (interlock && Date.now() <= deadline) {
+      const altPlan = buildWithStrategy('bevel_first');
+      const bestScore = bestPlan.unfulfilled.length * 1e9 + bestPlan.rawBars.length * 1e5 - bestPlan.totalSavedMm;
+      const altScore = altPlan.unfulfilled.length * 1e9 + altPlan.rawBars.length * 1e5 - altPlan.totalSavedMm;
+      if (altScore < bestScore - 0.1) bestPlan = altPlan;
+    }
+
+    const bars = [];
+    const usedCounts = {};
+    bestPlan.rawBars.forEach(item => {
+      const sd = item.sd;
+      const ev = item.ev;
+      const cuts = ev.placed.map((pl, idx) => ({
+        length: pl.piece.length,
+        label: pl.piece.label,
+        endStyle: pl.piece.endStyle,
+        mat: pl.piece.mat,
+        st: pl.piece.st,
+        w: pl.piece.w,
+        h: pl.piece.h,
+        t: pl.piece.t,
+        lp: pl.ori.lp,
+        rp: pl.ori.rp,
+        flip: pl.ori.flip,
+        rotStep: pl.ori.rotStep,
+        xStart: pl.xStart,
+        xEnd: pl.xEnd,
+        overlapPrevMm: pl.overlapPrevMm,
+        effectiveKerfPrev: pl.effectiveKerfPrev,
+        isCommonLinePrev: pl.isCommonLinePrev,
+        savedPrevMm: pl.savedPrevMm,
+        run: pl.overlapPrevMm > 0.2 ? 0 : -1,
+        pos: idx,
+        net: round2(pl.piece.length - pl.overlapPrevMm)
+      }));
+
+      const waste = round2(Math.max(0, sd.usableLength - ev.barUsed));
+      bars.push({
+        stockRow: item.ridx,
+        stockLabel: sd.label,
+        stockLength: sd.length,
+        usableLength: sd.usableLength,
+        clampTail: sd.clampTail,
+        headTrim,
+        barUsed: ev.barUsed,
+        isNewPurchase: sd.qty === null,
+        is3DMode: true,
+        cuts,
+        chains: [],
+        cutTotal: ev.cutTotal,
+        kerfTotal: ev.totalEffectiveKerf,
+        interlockSaving: ev.savedTotal,
+        interlockGapCost: 0,
+        waste
+      });
+      usedCounts[item.ridx] = (usedCounts[item.ridx] || 0) + 1;
+    });
+
+    const unfulCnt = {};
+    bestPlan.unfulfilled.forEach(u => {
+      const k = u.length + '|' + (u.label || '');
+      unfulCnt[k] = (unfulCnt[k] || 0) + 1;
+    });
+    const unfulfilled = Object.keys(unfulCnt).map(k => {
+      const sep = k.indexOf('|');
+      return { length: Number(k.slice(0, sep)), label: k.slice(sep + 1), qtyMissing: unfulCnt[k] };
+    });
+
+    return { bars, unfulfilled, usedCounts };
+  }
+
+  /**
+   * Sinh tọa độ SVG 2D cho từng đoạn cắt từ mảng biên dạng 36 điểm (Mặt đứng 0° hoặc Mặt bằng 90°)
+   * Không bao giờ trả NaN.
+   */
+  function projectProfileContour2D(part, viewMode, flip, rotStep) {
+    const L = Math.max(1, Number(part.length) || Number(part.l) || 100);
+    const dims = parseSectionDims(part.profile, part.w, part.h, part.t);
+    const st = inferSectionType(part.profile, dims.w, dims.h, part.st || part.sectionType);
+    const xStart = Number(part.xStart) || 0;
+    const ori = (Array.isArray(part.lp) && part.lp.length === N_CONTOUR && flip == null && rotStep == null)
+      ? { lp: normalizeEndArray(part.lp), rp: normalizeEndArray(part.rp) }
+      : getOrientedProfile({ lp: part.lp || zeroProfile(), rp: part.rp || zeroProfile() }, Boolean(flip), rotStep || 0);
+
+    const view = viewMode === 'top' ? 'top' : 'front';
+    const H = view === 'top' ? dims.h : dims.w;
+    const safeH = Math.max(10, H || 30);
+
+    // Mặt đứng 0°: quét dọc trục X (từ 0° -> 180° mặt trước, 360° -> 180° mặt sau)
+    // Mặt bằng 90°: quét dọc trục Y (từ 90° -> 270° nửa trên, 90° -> -90° nửa dưới)
+    const sampleCount = 19; // 0..180 deg in 10 deg increments
+    const frontIndices = [];
+    const backIndices = [];
+    for (let s = 0; s < sampleCount; s++) {
+      if (view === 'front') {
+        frontIndices.push(s);
+        backIndices.push((N_CONTOUR - s) % N_CONTOUR);
+      } else {
+        frontIndices.push((9 + s) % N_CONTOUR);
+        backIndices.push((9 - s + N_CONTOUR) % N_CONTOUR);
+      }
+    }
+
+    const yAtStep = (s) => {
+      const ang = (s * 10 * Math.PI) / 180;
+      if (st === 'round') {
+        return round2(safeH * 0.5 * (1 - Math.cos(ang)));
+      }
+      // Rect/square perimeter Y coordinate normalized from top (0) to bottom (safeH)
+      const c = Math.cos(ang), sn = Math.sin(ang);
+      const halfA = safeH / 2;
+      const halfB = (view === 'top' ? dims.w : dims.h) / 2;
+      const lam = 1 / Math.max(Math.abs(c) / Math.max(halfA, 1), Math.abs(sn) / Math.max(halfB, 1), 1e-6);
+      const val = Math.max(-halfA, Math.min(halfA, c * lam));
+      return round2(halfA - val);
+    };
+
+    const leftFront = [];
+    const rightFront = [];
+    const leftBack = [];
+    const rightBack = [];
+
+    for (let s = 0; s < sampleCount; s++) {
+      const kf = frontIndices[s];
+      const kb = backIndices[s];
+      const y = yAtStep(s);
+      const lfMm = Math.min(L * 0.95, Math.max(0, (ori.lp[kf] || 0) / 10));
+      const rfMm = Math.min(L * 0.95, Math.max(0, (ori.rp[kf] || 0) / 10));
+      const lbMm = Math.min(L * 0.95, Math.max(0, (ori.lp[kb] || 0) / 10));
+      const rbMm = Math.min(L * 0.95, Math.max(0, (ori.rp[kb] || 0) / 10));
+
+      leftFront.push({ x: round2(xStart + lfMm), y });
+      rightFront.push({ x: round2(xStart + L - rfMm), y });
+      leftBack.push({ x: round2(xStart + lbMm), y });
+      rightBack.push({ x: round2(xStart + L - rbMm), y });
+    }
+
+    // Proper clockwise boundary: top-to-bottom along rightFront, bottom-to-top along leftFront
+    const polyClosed = [];
+    for (let i = 0; i < rightFront.length; i++) polyClosed.push(rightFront[i]);
+    for (let i = leftFront.length - 1; i >= 0; i--) polyClosed.push(leftFront[i]);
+
+    return {
+      viewMode: view,
+      st,
+      w: dims.w,
+      h: dims.h,
+      t: dims.t,
+      viewHeight: safeH,
+      xStart: round2(xStart),
+      xEnd: round2(xStart + L),
+      polygonPts: polyClosed,
+      leftFront,
+      rightFront,
+      leftBack,
+      rightBack
+    };
+  }
+
   // ---------- giải cả đơn ----------
   function solve(data, isBaseline) {
     const t0 = Date.now();
-    const overallDeadline = t0 + (isBaseline ? 55 : 260);
+    const overallDeadline = t0 + (isBaseline ? 70 : 320);
     const interlock = !!data.interlock, gap = interlock ? (data.gap || 0) : 0;
+    const commonLine = Boolean(data.commonLine);
+    const commonKerf = data.commonKerf != null ? Number(data.commonKerf) : 0.2;
+    const headTrim = Number(data.headTrim || 0);
+    const has3DParts = Boolean(
+      data.use3DSolver ||
+      commonLine ||
+      headTrim > 0 ||
+      (data.parts || []).some(p => Array.isArray(p.lp) || Array.isArray(p.rp) || p.st || p.cutL || p.cutR)
+    );
     const baseInput = interlock && !isBaseline ? JSON.parse(JSON.stringify(data)) : null;
     const rawStock = (data.stock || []).map((sd, i) => {
       const clampTail = sd.clampTail || 0;
       return { label: sd.label, length: sd.length, clampTail, usableLength: sd.length - clampTail, qty: (sd.qty === undefined || sd.qty === null || sd.qty === '') ? null : sd.qty, priority: sd.priority === undefined ? i : sd.priority, profile: sd.profile || 'Chung' };
     });
     const kerf = data.kerf || 0, pieces = [];
-    (data.parts || []).forEach(p => { for (let i = 0; i < (p.qty || 1); i++) pieces.push({ length: p.length, label: p.label || '', profile: p.profile || 'Chung', endStyle: p.end_style || 'thang', mat: p.mat || '' }); });
+    (data.parts || []).forEach(p => {
+      for (let i = 0; i < (p.qty || 1); i++) {
+        pieces.push({
+          length: p.length,
+          label: p.label || '',
+          profile: p.profile || 'Chung',
+          endStyle: p.end_style || p.endStyle || 'thang',
+          mat: p.mat || '',
+          st: p.st || p.sectionType,
+          w: p.w,
+          h: p.h,
+          t: p.t,
+          lp: p.lp,
+          rp: p.rp,
+          cutL: p.cutL,
+          cutR: p.cutR,
+          symmetric180: Boolean(p.symmetric180),
+          noFlip: Boolean(p.noFlip)
+        });
+      }
+    });
     const profiles = [...new Set(pieces.map(p => p.profile).concat(rawStock.map(s => s.profile)))].sort();
     const allBars = [], allUnf = [], byStockType = [];
     profiles.forEach(profile => {
       const pp = pieces.filter(p => p.profile === profile), ps = rawStock.filter(s => s.profile === profile);
       if (!pp.length) return;
       if (!ps.length) { pp.forEach(p => allUnf.push({ length: p.length, label: p.label, profile, qtyMissing: 1 })); return; }
-      const profDeadline = Math.min(overallDeadline, Date.now() + (isBaseline ? 40 : 180));
-      const res = solveProfile(pp, ps, kerf, interlock, gap, {
-        offcutThreshold: data.offcutThreshold,
-        deadline: profDeadline,
-        isBaseline: Boolean(isBaseline)
-      });
+      const profDeadline = Math.min(overallDeadline, Date.now() + (isBaseline ? 50 : 220));
+      const res = has3DParts
+        ? solveProfile3D(pp, ps, kerf, interlock, gap, { deadline: profDeadline, headTrim, commonLine, commonKerf })
+        : solveProfile(pp, ps, kerf, interlock, gap, {
+            offcutThreshold: data.offcutThreshold,
+            deadline: profDeadline,
+            isBaseline: Boolean(isBaseline)
+          });
       res.bars.forEach(b => { b.profile = profile; allBars.push(b); });
       res.unfulfilled.forEach(u => { u.profile = profile; allUnf.push(u); });
       ps.forEach((sd, i) => byStockType.push({ profile, label: sd.label, length: sd.length, usableLength: sd.usableLength, clampTail: sd.clampTail, availableQty: sd.qty, usedQty: res.usedCounts[i] || 0 }));
@@ -1097,17 +1880,23 @@
     allBars.forEach(b => { totalWaste = Math.round((totalWaste + b.waste) * 100) / 100; totalPiecesCut += b.cuts.length; if (b.isNewPurchase) totalNewBars++; else totalExistingUsed++; });
     const patterns = [], pIdx = {};
     allBars.forEach(b => {
-      const lc = {}; b.cuts.forEach(c => { const k2 = (c.label || '') + '/' + c.length + '/' + (c.endStyle || 'thang') + '/' + (c.mat || ''); lc[k2] = (lc[k2] || 0) + 1; });
-      const key = [b.profile, b.stockLabel, b.stockLength, b.isNewPurchase, Object.keys(lc).sort().map(k => k + ':' + lc[k]).join(',')].join('|');
+      let key;
+      if (b.is3DMode) {
+        const seqSig = b.cuts.map(c => `${c.label || ''}:${c.length}:${c.flip ? 1 : 0}:${c.rotStep || 0}:${c.xStart}`).join(',');
+        key = [b.profile, b.stockLabel, b.stockLength, b.isNewPurchase, seqSig].join('|');
+      } else {
+        const lc = {}; b.cuts.forEach(c => { const k2 = (c.label || '') + '/' + c.length + '/' + (c.endStyle || 'thang') + '/' + (c.mat || ''); lc[k2] = (lc[k2] || 0) + 1; });
+        key = [b.profile, b.stockLabel, b.stockLength, b.isNewPurchase, Object.keys(lc).sort().map(k => k + ':' + lc[k]).join(',')].join('|');
+      }
       if (key in pIdx) { const p = patterns[pIdx[key]]; p.count++; p.barNos.push(b.barNo); return; }
       pIdx[key] = patterns.length;
-      const cuts = b.interlockSaving > 0 ? b.cuts.slice() : b.cuts.slice().sort((x, y) => y.length - x.length);
-      patterns.push({ profile: b.profile, stockLabel: b.stockLabel, stockLength: b.stockLength, usableLength: b.usableLength, clampTail: b.clampTail, isNewPurchase: b.isNewPurchase,
+      const cuts = (b.interlockSaving > 0 || b.is3DMode) ? b.cuts.slice() : b.cuts.slice().sort((x, y) => y.length - x.length);
+      patterns.push({ profile: b.profile, stockLabel: b.stockLabel, stockLength: b.stockLength, usableLength: b.usableLength, clampTail: b.clampTail, headTrim: b.headTrim || 0, barUsed: b.barUsed, is3DMode: Boolean(b.is3DMode), isNewPurchase: b.isNewPurchase,
         cuts, chains: b.chains, interlockSaving: b.interlockSaving, interlockGapCost: b.interlockGapCost, cutTotal: b.cutTotal, kerfTotal: b.kerfTotal, waste: b.waste, count: 1, barNos: [b.barNo] });
     });
     const usageStatsOf = list => {
       const s = { totalNominalLength: 0, totalCutLength: 0, totalInterlockSaving: 0, totalInterlockGapCost: 0, totalKerfLength: 0, totalClampTailLength: 0, totalWasteLength: 0 };
-      list.forEach(b => { s.totalNominalLength += b.stockLength; s.totalCutLength += b.cutTotal - b.interlockSaving; s.totalInterlockSaving += b.interlockSaving; s.totalInterlockGapCost += b.interlockGapCost; s.totalKerfLength += b.kerfTotal; s.totalClampTailLength += b.clampTail; s.totalWasteLength = Math.round((s.totalWasteLength + b.waste) * 100) / 100; });
+      list.forEach(b => { s.totalNominalLength += b.stockLength; s.totalCutLength += b.cutTotal - b.interlockSaving; s.totalInterlockSaving = round2(s.totalInterlockSaving + b.interlockSaving); s.totalInterlockGapCost += b.interlockGapCost; s.totalKerfLength += b.kerfTotal; s.totalClampTailLength += b.clampTail; s.totalWasteLength = Math.round((s.totalWasteLength + b.waste) * 100) / 100; });
       return s;
     };
     const summaryByProfile = [];
@@ -1119,7 +1908,7 @@
       summaryByProfile.push({ profile, totalBars: pb.length, newBars: pb.filter(b => b.isNewPurchase).length, byLength, totalPieces: byLength.reduce((a, x) => a + x.qty, 0), unfulfilled: pu, usageStats: usageStatsOf(pb) });
     });
     let interlockWarnings = [];
-    if (interlock) {
+    if (interlock && !has3DParts) {
       const miss = {};
       pieces.forEach(p => { if ((p.endStyle === 'ke' || p.endStyle === 'ke1') && parseTypeKey(typeKey(p.length, p, true, gap)).style === 'thang') { const k = p.length + '|' + p.endStyle + '|' + p.mat; miss[k] = (miss[k] || 0) + 1; } });
       interlockWarnings = Object.keys(miss).map(k => { const a = k.split('|'); return { length: Number(a[0]), endStyle: a[1], mat: a[2], qty: miss[k], reason: gap > 0 && parseMat(a[2]) > 0 ? 'gap' : 'mat' }; });
@@ -1128,13 +1917,43 @@
     let compare = null;
     if (baseInput && stats.totalInterlockSaving > 0) { baseInput.interlock = false; const base = solve(baseInput, true); compare = { bars: base.bars.length, newBars: base.totalNewBars, waste: base.totalWaste }; }
     if (!isBaseline) { KHO_DP.n = 0; KHO_DP.a = KHO_DP.b = null; KHO_DP.pick = []; } // trả vùng nhớ tạm của bestTypedDP
-    return { kerf, gap, interlock, interlockWarnings, compare, byStockType, totalNewBars, totalExistingUsed, totalWaste, totalPiecesCut, unfulfilled: allUnf, bars: allBars, patterns, summaryByProfile, usageStats: stats, ms: Date.now() - t0 };
+    return { kerf, gap, headTrim, commonLine, commonKerf, interlock, interlockWarnings, compare, byStockType, totalNewBars, totalExistingUsed, totalWaste, totalPiecesCut, unfulfilled: allUnf, bars: allBars, patterns, summaryByProfile, usageStats: stats, ms: Date.now() - t0 };
   }
 
-  // ---------- hình học 1 cây để vẽ: mỗi miếng 4 điểm (đáy trái/phải, mặt trên trái/phải), toạ độ mm dọc cây ----------
-  // Đầu miếng: 'S' cắt thẳng; 'B' = cạnh dưới dài hơn ở đầu đó (đường vát nghiêng vào trong khi đi lên); 'T' ngược lại.
-  // Miếng ke (hình thang) hai đầu cùng chữ; trong chuỗi, miếng sau lật ngược để đường vát trùng đường vát miếng trước.
+  // ---------- hình học 1 cây để vẽ ----------
   function layoutBar(pattern, kerf, gap, matMacDinh) {
+    if (pattern && pattern.is3DMode && Array.isArray(pattern.cuts) && pattern.cuts.length && pattern.cuts[0].xStart != null) {
+      const out = pattern.cuts.map(c => {
+        const w = c.w || parseMat(c.mat) || matMacDinh || 40;
+        const x0 = Number(c.xStart) || 0;
+        const x1 = Number(c.xEnd) || (x0 + c.length);
+        const eL = c.lp && Math.max(...c.lp) > 2 ? 'M' : 'S';
+        const eR = c.rp && Math.max(...c.rp) > 2 ? 'M' : 'S';
+        return {
+          c,
+          w,
+          eL,
+          eR,
+          run: c.run != null ? c.run : -1,
+          xb0: x0,
+          xt0: x0,
+          xb1: x1,
+          xt1: x1,
+          xStart: x0,
+          xEnd: x1,
+          lp: c.lp,
+          rp: c.rp,
+          flip: Boolean(c.flip),
+          rotStep: c.rotStep || 0,
+          overlapPrevMm: c.overlapPrevMm || 0,
+          isCommonLinePrev: Boolean(c.isCommonLinePrev),
+          savedPrevMm: c.savedPrevMm || 0
+        };
+      });
+      const end = out.length ? Math.max(...out.map(g => g.xEnd)) : 0;
+      return { pieces: out, end, usable: pattern.usableLength, stock: pattern.stockLength, clamp: pattern.clampTail, headTrim: pattern.headTrim || 0 };
+    }
+
     const out = []; let x = 0, prev = null;
     const flip = e => e === 'B' ? 'T' : 'B';
     pattern.cuts.forEach(c => {
@@ -1511,7 +2330,23 @@
     return { chac, hoi, loi, bo, boQua: bo.length, ds };
   }
 
-  const RC = { solve, layoutBar, parseMat, typeKey, jointsFor, bestTypedDP, exactPack, arrangeBar, docDan };
+  const RC = {
+    solve,
+    layoutBar,
+    parseMat,
+    typeKey,
+    jointsFor,
+    bestTypedDP,
+    exactPack,
+    arrangeBar,
+    docDan,
+    inferSectionType,
+    getValidRotSteps,
+    synthesizeEndProfile,
+    getOrientedProfile,
+    calcInterlock,
+    projectProfileContour2D
+  };
   if (typeof module !== 'undefined' && module.exports) module.exports = RC;
   root.RC = RC;
   // trong Worker: nhận {id, data} → trả {id, kq} hoặc {id, loi}

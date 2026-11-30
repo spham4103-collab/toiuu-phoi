@@ -135,15 +135,15 @@ def run_e2e():
             {"name": "Giằng ngang Hộp 30x30x1.8 L640 Ke1", "profile": "Hộp 30x30x1.8", "length": 640.0, "qty": 6, "style": "ke1", "mat": 30},
         ]
         hash_payload, backup_payload = mod.build_fusion_share_payload(
-            "Ban_Thao_Tac_F360_Demo", fusion_parts, stock_len=6000, clamp_len=80, kerf=0, source_document="BanThaoTac.f3d"
+            "Ban_Thao_Tac_F360_Demo", fusion_parts, stock_len=6000, clamp_len=120, kerf=2, source_document="BanThaoTac.f3d"
         )
         fusion_url = mod.encode_fusion_hash_url(hash_payload, base_url=base_url)
 
         xlsx_path = os.path.join(tmp_dir, "test_bom.xlsx")
         make_minimal_xlsx(xlsx_path, [
             ["Quy cách", "Tên chi tiết", "Chiều dài (mm)", "Số lượng", "Đầu cắt", "Mặt vát (mm)"],
-            ["Hộp 25x25x1.4", "Thanh đỡ Excel", 980, 4, "Ke 1", 25],
-            ["Ống Ø27x1.4", "Lan can ống", 1250, 3, "Thẳng", 0],
+            ["Hộp 50x50x2.0", "Thanh giằng vát 30°", 980, 4, "Vát 30°", 50],
+            ["Ống Ø48x2.0", "Ống hàm ếch", 1250, 3, "Hàm ếch", 48],
         ])
 
         json_path = os.path.join(tmp_dir, "danh_sach_xep_phoi.json")
@@ -168,7 +168,7 @@ def run_e2e():
             page.wait_for_selector(".parts-row", timeout=8000)
 
             title = page.title()
-            assert "Tối Ưu Xếp Phôi Thép Hình" in title, f"Unexpected title: {title}"
+            assert "Xếp Phôi Laser Ống 3D" in title, f"Unexpected title: {title}"
             assert page.locator("#loginOverlayGate").count() == 0, "Login overlay must be completely removed"
             assert page.locator(".subnav-bar").count() == 0, "WMS subnav-bar must be completely removed"
 
@@ -181,7 +181,7 @@ def run_e2e():
             assert "Đã nhận 3 dòng phôi từ Fusion 360" in toast_txt, f"Unexpected toast: {toast_txt}"
             print("[OK] E2E 1: Fusion 360 #fusion= hash decoded cleanly, auto-optimized & cleaned URL")
 
-            # 2. Manual row add
+            # 2. Manual row add & Level-3 CAD/CAM simulator UI interactions
             page.click("#btnAddPart")
             rows = page.locator(".parts-row")
             assert rows.count() == 4
@@ -189,11 +189,41 @@ def run_e2e():
             last_row.locator('[data-f="name"]').fill("Thanh thêm tay")
             last_row.locator('[data-f="length"]').fill("520")
             last_row.locator('[data-f="qty"]').fill("2")
+            last_row.locator('[data-end="L"]').select_option("miter")
+            page.wait_for_timeout(120)
+            rows.nth(3).locator('[data-ang="L"]').fill("30")
             page.click("#btnCalculate")
-            page.wait_for_timeout(200)
-            kpi_pcs = page.locator("#kpiContainer .kpi-card").nth(1).locator(".kpi-val").inner_text()
-            assert "16" in kpi_pcs, f"Expected 16 total pieces after adding 2 manually, got {kpi_pcs}"
-            print("[OK] E2E 2: Manual part entry & live recalculation verified")
+            page.wait_for_timeout(250)
+            kpi_card0_label = page.locator("#kpiContainer .kpi-card").nth(0).locator(".kpi-label").inner_text()
+            assert "16 chi tiết" in kpi_card0_label, f"Expected '16 chi tiết' in Card 0 label, got {kpi_card0_label}"
+            kpi_saving = page.locator("#kpiContainer .kpi-card").nth(3).locator(".kpi-val").inner_text()
+            assert "+" in kpi_saving and "mm" in kpi_saving, f"Expected 3D interlock savings KPI, got {kpi_saving}"
+
+            # 2B. Test View Modes (front -> top -> both), Zoom slider, Close-Up Inspector & Collapsible Input Panel
+            for mode in ["front", "top", "both"]:
+                page.click(f'#cadViewModeSwitch button[data-view="{mode}"]')
+                page.wait_for_timeout(120)
+                svg_html = page.locator("#patternsContainer").inner_html()
+                assert "NaN" not in svg_html and "undefined" not in svg_html, f"Invalid SVG numbers in view mode {mode}"
+                assert page.locator(".svg-piece-group").count() >= 1, f"Missing piece groups in view mode {mode}"
+
+            page.locator("#rngCadZoom").evaluate("el => { el.value = '250'; el.dispatchEvent(new Event('input', { bubbles: true })); }")
+            page.wait_for_timeout(100)
+            assert page.locator("#lblCadZoom").inner_text().strip() == "250%"
+            inner_style = page.locator(".bar-svg-inner").first.get_attribute("style") or ""
+            assert "250%" in inner_style, f"Expected SVG inner zoom 250%, got {inner_style}"
+
+            page.locator(".svg-piece-group").first.click()
+            page.wait_for_selector("#closeupInspectorPanel", state="visible", timeout=3000)
+            insp_txt = page.locator("#inspectorMetaGrid").inner_text()
+            assert "Góc xoay lắp máy" in insp_txt and "Tọa độ trên cây 6m" in insp_txt, f"Unexpected inspector text: {insp_txt}"
+            page.click("#btnCloseInspector")
+
+            page.click("#btnToggleWorkbenchPanel")
+            assert page.locator("#workbenchInputGrid.is-collapsed").count() == 1, "Workbench input grid should collapse"
+            page.click("#btnToggleWorkbenchPanel")
+            assert page.locator("#workbenchInputGrid.is-collapsed").count() == 0, "Workbench input grid should expand"
+            print("[OK] E2E 2: Manual entry, 3D angle edit, view modes (0°/90°/both), 250% zoom, close-up inspector & collapsible panel verified")
 
             # 3A. Excel upload -> Merge mode
             page.click("#btnOpenExcel")
@@ -204,7 +234,7 @@ def run_e2e():
             page.click("#btnApplyExcelMerge")
             page.wait_for_timeout(250)
             assert page.locator(".parts-row").count() == 6, f"Expected 6 rows after Merge, got {page.locator('.parts-row').count()}"
-            print("[OK] E2E 3A: Excel (.xlsx) import Merge verified (4 + 2 = 6 rows)")
+            print("[OK] E2E 3A: Excel (.xlsx) import Merge verified (4 + 2 = 6 rows, including Vát 30° & Hàm ếch)")
 
             # 3B. Excel upload -> Replace mode
             page.click("#btnOpenExcel")
@@ -240,7 +270,8 @@ def run_e2e():
             a4_html = page.locator("#a4PrintSheetRoot").inner_html()
             assert printed is True, "window.print() should have been invoked"
             assert "Ban_Thao_Tac_F360_Demo" in a4_html and "TỔNG HỢP CÂY PHÔI" in a4_html.upper()
-            print("[OK] E2E 6: A4 Print sheet generation verified")
+            assert "THỨ TỰ CẮT" in a4_html.upper() and "a4-cut-seq-table" in a4_html and "NaN" not in a4_html
+            print("[OK] E2E 6: Vector A4 Print sheet & cut sequence table verified")
 
             # 7. Excel export download + IGS bar export download
             with page.expect_download() as dl_info:

@@ -1,13 +1,10 @@
 /**
- * Module: init.js - DOM Initialization & Event Wiring (Pure Client-Side 1D Nesting)
- * Không đăng nhập, không lưu trữ DB, khởi động thẳng Bàn Xếp Phôi & tự động nhận #fusion=
+ * Module: init.js - CAD/CAM Workbench DOM Initialization & Event Wiring
  */
 
 function initNetworkAndPWA() {
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('/sw.js?v=39').then(reg => {
-      reg.update();
-    }).catch(() => {});
+    navigator.serviceWorker.register('/sw.js?v=40').then(reg => reg.update()).catch(() => {});
   }
 
   const updateNetBadge = () => {
@@ -16,31 +13,28 @@ function initNetworkAndPWA() {
     const dot = $('networkDot');
     const text = $('networkStatusText');
     if (!badge) return;
-
-    if (isOnline) {
-      badge.style.background = '#DCFCE7';
-      badge.style.borderColor = '#BBF7D0';
-      badge.style.color = '#15803D';
-      if (dot) dot.style.background = '#10B981';
-      if (text) text.textContent = 'Sẵn sàng';
-    } else {
-      badge.style.background = '#FEF3C7';
-      badge.style.borderColor = '#FDE68A';
-      badge.style.color = '#B45309';
-      if (dot) dot.style.background = '#F59E0B';
-      if (text) text.textContent = 'Ngoại tuyến (PWA)';
-    }
+    badge.style.background = isOnline ? '#DCFCE7' : '#FEF3C7';
+    badge.style.borderColor = isOnline ? '#BBF7D0' : '#FDE68A';
+    badge.style.color = isOnline ? '#15803D' : '#B45309';
+    if (dot) dot.style.background = isOnline ? '#10B981' : '#F59E0B';
+    if (text) text.textContent = isOnline ? 'Sẵn sàng' : 'Ngoại tuyến (PWA)';
   };
-
   window.addEventListener('online', updateNetBadge);
   window.addEventListener('offline', updateNetBadge);
   updateNetBadge();
 }
 
-function initStickyToolbar() {
+function initStickyLayout() {
+  const headerEl = $('mainHeader');
+  const syncHeaderOffset = () => {
+    const h = headerEl ? Math.ceil(headerEl.getBoundingClientRect().height) : 64;
+    document.documentElement.style.setProperty('--xp-header-h', h + 'px');
+  };
+  window.addEventListener('resize', syncHeaderOffset);
+  syncHeaderOffset();
+
   const toolbarEl = $('indexPartsStickyEntry');
   const tableEl = document.querySelector('.parts-table-wrap');
-  const headerEl = document.querySelector('header.top');
   if (!toolbarEl) return;
 
   const sentinel = document.createElement('div');
@@ -69,7 +63,7 @@ function initStickyToolbar() {
   if (toggleBtn) {
     toggleBtn.addEventListener('click', () => {
       const exp = toolbarEl.classList.toggle('mobile-expanded');
-      toggleBtn.textContent = exp ? 'Thu gọn ▴' : 'Mở rộng ô nhập ▾';
+      toggleBtn.textContent = exp ? 'Thu gọn ▴' : 'Mở rộng ▾';
       sync();
     });
   }
@@ -80,18 +74,22 @@ function initStickyToolbar() {
 
 window.addEventListener('DOMContentLoaded', async () => {
   initNetworkAndPWA();
-  initStickyToolbar();
+  initStickyLayout();
 
   initSavedProfiles();
   renderMemoryLibraryChips();
   if (typeof initIgsFusionEvents === 'function') initIgsFusionEvents();
 
-  // Drawing title & note inputs (for print & Excel export)
-  if ($('inpDrawingName')) {
-    $('inpDrawingName').oninput = e => { state.currentProjectName = e.target.value; };
-  }
-  if ($('inpDrawingNote')) {
-    $('inpDrawingNote').oninput = e => { state.currentProjectNotes = e.target.value; };
+  if ($('inpDrawingName')) $('inpDrawingName').oninput = e => { state.currentProjectName = e.target.value; };
+  if ($('inpDrawingNote')) $('inpDrawingNote').oninput = e => { state.currentProjectNotes = e.target.value; };
+
+  // Collapse / Expand input panel 1-click for 100% viewport CAD view
+  if ($('btnToggleWorkbenchPanel') && $('workbenchInputGrid')) {
+    $('btnToggleWorkbenchPanel').onclick = () => {
+      state.workbenchCollapsed = !state.workbenchCollapsed;
+      $('workbenchInputGrid').classList.toggle('is-collapsed', state.workbenchCollapsed);
+      $('btnToggleWorkbenchPanel').textContent = state.workbenchCollapsed ? '🔽 Mở bảng nhập liệu' : '🔼 Thu gọn bảng nhập liệu';
+    };
   }
 
   // Dropdown Menus
@@ -108,9 +106,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   };
   setupDropdown('btnDropdownImportToggle', 'dropdownImport');
   setupDropdown('btnDropdownSamplesToggle', 'dropdownSamples');
-  document.addEventListener('click', () => {
-    document.querySelectorAll('.dropdown').forEach(d => d.classList.remove('open'));
-  });
+  document.addEventListener('click', () => document.querySelectorAll('.dropdown').forEach(d => d.classList.remove('open')));
 
   if ($('btnPresetMulti')) $('btnPresetMulti').onclick = () => loadMultiProfilePreset();
   if ($('btnPresetUser')) $('btnPresetUser').onclick = () => loadUserCase();
@@ -125,12 +121,7 @@ window.addEventListener('DOMContentLoaded', async () => {
         $('inpCustomProfile').value = '';
       }
     };
-    $('inpCustomProfile').onkeydown = e => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        $('btnAddCustomProfile').click();
-      }
-    };
+    $('inpCustomProfile').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('btnAddCustomProfile').click(); } };
   }
 
   if ($('btnReset')) {
@@ -145,15 +136,19 @@ window.addEventListener('DOMContentLoaded', async () => {
   if ($('btnAddPart')) {
     $('btnAddPart').onclick = () => {
       const targetProf = state.selectedTabProfile !== 'ALL' ? state.selectedTabProfile : (state.activeProfiles[0] || 'Hộp 30x30x1.8');
-      state.parts.push({
+      const newPart = {
         id: makeId('p'),
         name: '',
         profile: targetProf,
         length: '',
         qty: 1,
         style: 'thang',
-        mat: 0
-      });
+        mat: 0,
+        cutL: { type: 'flat', angleDeg: 0, face: 'wide' },
+        cutR: { type: 'flat', angleDeg: 0, face: 'wide' }
+      };
+      if (typeof makePartEndFromStyle === 'function') Object.assign(newPart, makePartEndFromStyle(newPart));
+      state.parts.push(newPart);
       renderProfileTabs();
       renderActiveProfileBanner();
       renderPartsList();
@@ -169,14 +164,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   if ($('btnAddStock')) {
     $('btnAddStock').onclick = () => {
       const targetProf = state.selectedTabProfile !== 'ALL' ? state.selectedTabProfile : (state.activeProfiles[0] || 'Hộp 30x30x1.8');
-      state.stock.push({
-        id: makeId('s'),
-        profile: targetProf,
-        name: `Phôi sẵn / Cây dài (${targetProf})`,
-        length: 6000,
-        qty: 1,
-        clamp: state.clamp
-      });
+      state.stock.push({ id: makeId('s'), profile: targetProf, name: `Đề-xê / Cây phôi (${targetProf})`, length: 3000, qty: 1, clamp: state.clamp });
       renderStockList();
       autoRecalc();
     };
@@ -185,11 +173,8 @@ window.addEventListener('DOMContentLoaded', async () => {
   if ($('btnRemoveCurrentProfile')) {
     $('btnRemoveCurrentProfile').onclick = () => {
       const cur = state.selectedTabProfile;
-      if (cur === 'ALL') {
-        showToast('Hãy chọn một tab quy cách cụ thể để xóa khỏi bản vẽ!');
-        return;
-      }
-      if (confirm(`Xóa quy cách "${cur}" cùng các chi tiết của nó khỏi bản vẽ hiện tại?`)) {
+      if (cur === 'ALL') return showToast('Hãy chọn một tab quy cách cụ thể để xóa!');
+      if (confirm(`Xóa quy cách "${cur}" cùng các chi tiết của nó?`)) {
         state.parts = state.parts.filter(p => p.profile !== cur);
         state.stock = state.stock.filter(s => s.profile !== cur);
         state.activeProfiles = state.activeProfiles.filter(p => p !== cur);
@@ -200,7 +185,6 @@ window.addEventListener('DOMContentLoaded', async () => {
         renderPartsList();
         renderStockList();
         calculateOptimization(false);
-        showToast(`Đã xóa quy cách "${cur}"!`);
       }
     };
   }
@@ -208,24 +192,25 @@ window.addEventListener('DOMContentLoaded', async () => {
   if ($('btnClearAll')) {
     $('btnClearAll').onclick = () => {
       if (!state.parts.length) return;
-      if (confirm('Xóa toàn bộ danh sách chi tiết hiện tại?')) {
+      if (confirm('Xóa toàn bộ danh sách chi tiết?')) {
         state.parts = [];
         state.result = null;
         renderProfileTabs();
         renderActiveProfileBanner();
         renderPartsList();
         calculateOptimization(false);
-        showToast('Đã xóa sạch danh sách chi tiết!');
       }
     };
   }
 
+  // Machine Parameters & View Controls
   if ($('btnMethodSaw')) {
     $('btnMethodSaw').onclick = () => {
       state.method = 'da';
       state.kerf = 3;
       state.clamp = 0;
-      state.stock.forEach(s => { s.clamp = 0; });
+      state.headTrim = 0;
+      state.commonLine = false;
       updateInputsFromState();
       calculateOptimization(false);
     };
@@ -233,9 +218,10 @@ window.addEventListener('DOMContentLoaded', async () => {
   if ($('btnMethodLaser')) {
     $('btnMethodLaser').onclick = () => {
       state.method = 'cnc';
-      state.kerf = 0;
-      state.clamp = 80;
-      state.stock.forEach(s => { s.clamp = 80; });
+      state.kerf = 2;
+      state.clamp = 120;
+      state.headTrim = 5;
+      state.commonLine = true;
       updateInputsFromState();
       calculateOptimization(false);
     };
@@ -244,104 +230,103 @@ window.addEventListener('DOMContentLoaded', async () => {
   if ($('chkInterlock')) {
     $('chkInterlock').onchange = e => {
       state.interlock = e.target.checked;
-      if ($('boxGap')) $('boxGap').style.display = state.interlock ? 'block' : 'none';
+      calculateOptimization(false);
+    };
+  }
+  if ($('chkCommonLine')) {
+    $('chkCommonLine').onchange = e => {
+      state.commonLine = e.target.checked;
+      if ($('boxCommonKerf')) $('boxCommonKerf').style.opacity = state.commonLine ? '1' : '0.45';
       calculateOptimization(false);
     };
   }
 
-  ['inpKerf', 'inpClamp', 'inpGap'].forEach(id => {
+  ['inpKerf', 'inpClamp', 'inpHeadTrim', 'inpCommonKerf'].forEach(id => {
     const el = $(id);
     if (el) {
       el.oninput = autoRecalc;
-      el.onkeydown = e => {
-        if (e.key === 'Enter') {
-          e.preventDefault();
-          calculateOptimization(true);
-        }
-      };
+      el.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); calculateOptimization(true); } };
     }
   });
+
+  // View Switch (0° Front / 90° Top / Both)
+  document.querySelectorAll('#cadViewModeSwitch .cad-view-btn').forEach(btn => {
+    btn.onclick = () => {
+      document.querySelectorAll('#cadViewModeSwitch .cad-view-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      state.cadViewMode = btn.dataset.view || 'front';
+      if (state.result) renderPatternsGrouped(state.result);
+      if (state.selectedInspectTarget) {
+        openInspectorForPiece(state.selectedInspectTarget.patIdx, state.selectedInspectTarget.cutIdx);
+      }
+    };
+  });
+
+  // Zoom Control (100% -> 400%)
+  if ($('rngCadZoom')) {
+    $('rngCadZoom').oninput = e => {
+      state.cadZoomPct = parseInt(e.target.value, 10) || 100;
+      if ($('lblCadZoom')) $('lblCadZoom').textContent = state.cadZoomPct + '%';
+      document.querySelectorAll('.bar-svg-inner').forEach(el => {
+        el.style.width = state.cadZoomPct + '%';
+      });
+    };
+  }
+  if ($('btnCloseInspector')) $('btnCloseInspector').onclick = closeInspectorPanel;
+
+  // Print & Export triggers (both header + sticky summary toolbar)
+  const triggerPrint = () => {
+    if (!state.result || !state.result.bars || !state.result.bars.length) {
+      return showToast('⚠️ Chưa có kết quả xếp phôi để in phiếu A4!');
+    }
+    window.WorkshopExport.printProductionSheet({
+      project: { name: state.currentProjectName || 'Bản vẽ xếp phôi Laser 3D', notes: state.currentProjectNotes || '' },
+      kerf: state.kerf,
+      clamp: state.clamp,
+      headTrim: state.headTrim,
+      commonLine: state.commonLine,
+      commonKerf: state.commonKerf,
+      interlock: state.interlock,
+      viewMode: state.cadViewMode,
+      result: state.result,
+      parts: state.parts || []
+    });
+  };
+  const triggerExcelExport = () => {
+    if (!state.result || !state.result.bars || !state.result.bars.length) {
+      return showToast('⚠️ Chưa có kết quả xếp phôi để xuất Excel!');
+    }
+    try {
+      const expRes = window.WorkshopExport.exportExcelXlsx({
+        project: { name: state.currentProjectName || 'Ban_ve_Laser_3D', notes: state.currentProjectNotes || '' },
+        kerf: state.kerf,
+        clamp: state.clamp,
+        headTrim: state.headTrim,
+        commonLine: state.commonLine,
+        commonKerf: state.commonKerf,
+        interlock: state.interlock,
+        result: state.result,
+        parts: state.parts || []
+      });
+      showToast(`📊 Đã xuất ${expRes.format === 'xlsx' ? 'Excel (.xlsx)' : 'CSV'}: ${expRes.fileName}`);
+    } catch (err) {
+      exportCSV();
+    }
+  };
+  if ($('btnPrintPDF')) $('btnPrintPDF').onclick = triggerPrint;
+  if ($('btnHeaderPrint')) $('btnHeaderPrint').onclick = triggerPrint;
+  if ($('btnExportCSV')) $('btnExportCSV').onclick = triggerExcelExport;
+  if ($('btnHeaderExport')) $('btnHeaderExport').onclick = triggerExcelExport;
 
   if ($('btnCopyZalo')) {
     $('btnCopyZalo').onclick = () => {
       const text = generateZaloText();
       if (!text) return;
-      if (navigator.clipboard) {
-        navigator.clipboard.writeText(text).then(() => {
-          showToast('✓ Đã sao chép kết quả! Dán thẳng vào Zalo để gửi.');
-        }).catch(() => fallbackCopy(text));
-      } else {
-        fallbackCopy(text);
-      }
+      if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => showToast('✓ Đã sao chép gửi Zalo!')).catch(() => {});
     };
   }
 
-  function fallbackCopy(text) {
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    document.body.appendChild(ta);
-    ta.select();
-    document.execCommand('copy');
-    document.body.removeChild(ta);
-    showToast('✓ Đã sao chép vào bộ nhớ tạm!');
-  }
-
-  if ($('btnPrintPDF')) {
-    $('btnPrintPDF').onclick = () => {
-      if (!state.result || !state.result.bars || !state.result.bars.length) {
-        showToast('⚠️ Chưa có kết quả xếp phôi để in phiếu A4!');
-        return;
-      }
-      if (window.WorkshopExport) {
-        window.WorkshopExport.printProductionSheet({
-          project: {
-            name: state.currentProjectName || 'Bản vẽ xếp phôi 1D',
-            notes: state.currentProjectNotes || '',
-            kerf: state.kerf,
-            clamp: state.clamp,
-            interlock: state.interlock,
-            gap: state.gap
-          },
-          result: state.result,
-          parts: state.parts || []
-        });
-      } else {
-        window.print();
-      }
-    };
-  }
-
-  if ($('btnExportCSV')) {
-    $('btnExportCSV').onclick = () => {
-      if (!state.result || !state.result.bars || !state.result.bars.length) {
-        showToast('⚠️ Chưa có kết quả xếp phôi để xuất Excel!');
-        return;
-      }
-      if (window.WorkshopExport) {
-        try {
-          const expRes = window.WorkshopExport.exportExcelXlsx({
-            project: {
-              name: state.currentProjectName || 'Ban_ve_xep_phoi_1D',
-              notes: state.currentProjectNotes || '',
-              kerf: state.kerf,
-              clamp: state.clamp,
-              interlock: state.interlock,
-              gap: state.gap
-            },
-            result: state.result,
-            parts: state.parts || []
-          });
-          showToast(`📊 Đã xuất ${expRes.format === 'xlsx' ? 'Excel (.xlsx)' : 'CSV'}: ${expRes.fileName}`);
-          return;
-        } catch (err) {
-          console.warn('Fallback exportCSV:', err);
-        }
-      }
-      exportCSV();
-    };
-  }
-
-  // Paste from Excel Modal
+  // Paste Modal
   const openPaste = () => {
     if ($('pasteImportModeBar')) $('pasteImportModeBar').style.display = state.parts.length > 0 ? 'flex' : 'none';
     if ($('modalPaste')) $('modalPaste').style.display = 'flex';
@@ -353,15 +338,11 @@ window.addEventListener('DOMContentLoaded', async () => {
   if ($('btnCancelPaste')) $('btnCancelPaste').onclick = () => { $('modalPaste').style.display = 'none'; };
   if ($('btnApplyPaste')) {
     $('btnApplyPaste').onclick = () => {
-      const text = $('txtPaste').value;
-      const parsed = parsePasteInput(text);
+      const parsed = parsePasteInput($('txtPaste').value);
       if (parsed.length) {
         const modeEl = document.querySelector('input[name="pasteImportMode"]:checked');
         const mode = (state.parts.length > 0 && modeEl) ? modeEl.value : 'merge';
-        const count = applyImportedParts(parsed, mode, {
-          source: state.parts.length > 0 && mode === 'merge' && state.drawingSource ? `${state.drawingSource} + Excel` : 'Dán bảng tính',
-          shouldScroll: true
-        });
+        const count = applyImportedParts(parsed, mode, { source: 'Dán bảng tính', shouldScroll: true });
         $('modalPaste').style.display = 'none';
         $('txtPaste').value = '';
         showToast(`✓ Đã ${mode === 'replace' ? 'thay thế bằng' : 'gộp thêm'} ${count} chi tiết!`);
@@ -371,17 +352,12 @@ window.addEventListener('DOMContentLoaded', async () => {
     };
   }
 
-  // Khởi động ngay vào Bàn Xếp Phôi; ưu tiên giải mã #fusion=... nếu mở từ Fusion 360
+  // Boot directly
   const loadedFromFusion = await checkAndLoadFusionHash();
   if (!loadedFromFusion) {
     loadMultiProfilePreset();
   }
-
-  window.addEventListener('hashchange', () => {
-    checkAndLoadFusionHash();
-  });
+  window.addEventListener('hashchange', () => checkAndLoadFusionHash());
 });
 
-if (typeof window !== 'undefined') {
-  window.initNetworkAndPWA = initNetworkAndPWA;
-}
+if (typeof window !== 'undefined') window.initNetworkAndPWA = initNetworkAndPWA;

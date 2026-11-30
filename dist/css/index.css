@@ -1735,3 +1735,252 @@
       padding: 24px;
       pointer-events: none;
     }
+
+    /* ============================================================================
+     * PHẦN 3: CAD/CAM WORKBENCH UI/UX + LEVEL 3 3D SVG SIMULATOR
+     * ============================================================================ */
+    .so, .kpi-val, .mat-table, .pattern-meta, .bar-ruler, svg text, .inspector-grid {
+      font-variant-numeric: tabular-nums;
+    }
+
+    .workbench-toggle-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin: 8px 0 12px;
+      padding: 9px 14px;
+      background: #FFFFFF;
+      border: 1px solid var(--edge);
+      border-radius: 12px;
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
+    }
+
+    .grid-input.is-collapsed {
+      display: none !important;
+    }
+
+    /* Sticky Top KPI Summary Bar */
+    .sticky-kpi-wrap {
+      position: sticky;
+      top: var(--xp-header-h, 64px);
+      z-index: 25;
+      background: rgba(240, 253, 250, 0.96);
+      backdrop-filter: blur(8px);
+      padding: 10px 0 8px;
+      border-bottom: 1.5px solid #99F6E4;
+      margin-bottom: 14px;
+    }
+    .kpi-card.interlock-3d {
+      background: linear-gradient(135deg, #CCFBF1 0%, #F0FDFA 100%);
+      border: 1.5px solid #0F766E;
+    }
+    .kpi-card.interlock-3d .kpi-val {
+      color: #0F766E;
+      font-size: 19px;
+    }
+
+    /* CAD End Shape controls inside parts table */
+    .end-shape-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      margin-top: 5px;
+    }
+    .end-pill-grp {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: #F8FAFC;
+      border: 1px solid #CBD5E1;
+      border-radius: 7px;
+      padding: 2px 6px;
+      font-size: 11px;
+    }
+    .end-pill-grp select, .end-pill-grp input {
+      height: 22px;
+      padding: 0 4px;
+      font-size: 11px;
+      font-weight: 700;
+      border: 1px solid #CBD5E1;
+      border-radius: 4px;
+      background: #fff;
+      font-family: inherit;
+    }
+    .end-mini-svg {
+      width: 24px;
+      height: 14px;
+      flex-shrink: 0;
+      display: block;
+    }
+
+    /* Machine params switches */
+    .cad-switch-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 10px;
+      border-radius: 9px;
+      border: 1px solid #CBD5E1;
+      background: #F8FAFC;
+      margin-top: 8px;
+      cursor: pointer;
+    }
+    .cad-switch-row input[type="checkbox"] {
+      width: 17px;
+      height: 17px;
+      accent-color: #0F766E;
+      cursor: pointer;
+    }
+
+    /* Interactive SVG Simulation Viewport & Toolbar */
+    .cad-sim-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      background: #0F172A;
+      color: #F8FAFC;
+      padding: 9px 14px;
+      border-radius: 12px;
+      margin-bottom: 14px;
+    }
+    .cad-view-pills {
+      display: inline-flex;
+      gap: 4px;
+      background: #1E293B;
+      padding: 3px;
+      border-radius: 8px;
+    }
+    .cad-view-btn {
+      border: none;
+      background: transparent;
+      color: #CBD5E1;
+      font: 700 12px/1.2 var(--font);
+      padding: 5px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: all 0.14s ease;
+    }
+    .cad-view-btn.active {
+      background: #0F766E;
+      color: #FFFFFF;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+    }
+    .cad-zoom-controls {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .cad-zoom-controls input[type="range"] {
+      width: 120px;
+      accent-color: #14B8A6;
+      cursor: pointer;
+    }
+    .bar-svg-scroll {
+      width: 100%;
+      overflow-x: auto;
+      overflow-y: hidden;
+      border: 1.5px solid #CBD5E1;
+      border-radius: 10px;
+      background: #F8FAFC;
+      padding: 6px 8px;
+      -webkit-overflow-scrolling: touch;
+    }
+    .bar-svg-inner {
+      min-width: 100%;
+      transform-origin: left center;
+    }
+    .bar-svg-inner svg {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+    .svg-piece-group {
+      cursor: pointer;
+      transition: opacity 0.12s ease;
+    }
+    .svg-piece-group:hover polygon.piece-body {
+      filter: brightness(1.08);
+      stroke: #0EA5E9;
+      stroke-width: 2.2;
+    }
+    .svg-piece-group.is-selected polygon.piece-body {
+      stroke: #F59E0B;
+      stroke-width: 2.6;
+    }
+
+    /* Interactive Close-Up Inspector Panel */
+    .closeup-inspector-card {
+      background: #FFFFFF;
+      border: 2px solid #0F766E;
+      border-radius: 14px;
+      padding: 14px 16px;
+      margin-bottom: 16px;
+      box-shadow: 0 12px 28px -8px rgba(15, 118, 110, 0.22);
+    }
+    .closeup-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      border-bottom: 1px solid #E2E8F0;
+      padding-bottom: 8px;
+      margin-bottom: 10px;
+    }
+    .closeup-body {
+      display: grid;
+      grid-template-columns: 1.45fr 1fr;
+      gap: 14px;
+      align-items: center;
+    }
+    @media (max-width: 860px) {
+      .closeup-body { grid-template-columns: 1fr; }
+    }
+    .inspector-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 7px 12px;
+      font-size: 12.5px;
+    }
+    .inspector-cell {
+      background: #F8FAFC;
+      border: 1px solid #E2E8F0;
+      border-radius: 7px;
+      padding: 5px 8px;
+    }
+    .inspector-cell span {
+      display: block;
+      font-size: 10.5px;
+      color: #64748B;
+      font-weight: 700;
+    }
+    .inspector-cell strong {
+      color: #0F172A;
+      font-size: 13px;
+    }
+    .pattern-expand-list {
+      margin-top: 8px;
+      padding: 8px 10px;
+      background: #F8FAFC;
+      border: 1px dashed #94A3B8;
+      border-radius: 8px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      font-size: 11.5px;
+    }
+    .pattern-instance-chip {
+      padding: 3px 9px;
+      background: #FFFFFF;
+      border: 1px solid #CBD5E1;
+      border-radius: 999px;
+      font-weight: 700;
+      color: #0F172A;
+    }

@@ -57,15 +57,28 @@ function loadFusionDataPayload(data, mode = 'replace') {
   const clampTail = data.clampTail != null ? data.clampTail : data.clamp_tail;
   const kerf = data.kerf != null ? data.kerf : undefined;
 
-  const mapped = rawItems.map((p, idx) => ({
-    name: p.label || p.name || `Chi tiết ${idx + 1}`,
-    profile: p.profile || 'Hộp 30x30x1.8',
-    length: Number(p.length) || 0,
-    qty: Math.max(1, parseInt(p.qty, 10) || 1),
-    style: p.style || 'thang',
-    mat: p.mat || extractMatFromProfile(p.profile),
-    _autoDetected: true
-  }));
+  const mapped = rawItems.map((p, idx) => {
+    const prof = p.p || p.profile || 'Hộp 30x30x1.8';
+    const has3D = (Array.isArray(p.lp) && p.lp.length === 36) || (Array.isArray(p.rp) && p.rp.length === 36);
+    const st = p.st || p.sectionType;
+    const style = p.style || (has3D ? (p.lp && p.rp ? 'ke' : (p.lp || p.rp ? 'ke1' : 'thang')) : 'thang');
+    return {
+      name: p.lbl || p.label || p.name || `Chi tiết ${idx + 1}`,
+      profile: prof,
+      length: Number(p.l != null ? p.l : p.length) || 0,
+      qty: Math.max(1, parseInt(p.q != null ? p.q : p.qty, 10) || 1),
+      style,
+      mat: p.mat || p.w || extractMatFromProfile(prof),
+      st,
+      w: p.w,
+      h: p.h,
+      t: p.t,
+      lp: Array.isArray(p.lp) ? p.lp : undefined,
+      rp: Array.isArray(p.rp) ? p.rp : undefined,
+      _has3DMesh: has3D,
+      _autoDetected: true
+    };
+  });
 
   const count = applyImportedParts(mapped, mode, {
     projectName: projName,
@@ -239,6 +252,14 @@ function renderExcelPreview(parts, skipped, fileName) {
 
 async function handleExcelFileSelected(file) {
   if (!file) return;
+  if (file.name.toLowerCase().endsWith('.json')) {
+    const selectedMode = state.parts.length > 0 && document.querySelector('input[name="excelImportMode"]:checked')
+      ? document.querySelector('input[name="excelImportMode"]:checked').value
+      : 'replace';
+    handleFusionJsonFile(file, selectedMode);
+    closeExcelModal();
+    return;
+  }
   try {
     const res = await parseExcelFile(file);
     renderExcelPreview(res.parts, res.skipped, file.name);
