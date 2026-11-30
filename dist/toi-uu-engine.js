@@ -1436,14 +1436,21 @@
     let bestEval = optimizeOrientationsViterbi(bestPieces, opts);
     if (bestPieces.length <= 1 || !opts.interlock) return bestEval;
 
+    const firstKey = bestPieces[0].shapeKey;
+    if (firstKey && bestPieces.every(p => p.shapeKey === firstKey)) {
+      return bestEval;
+    }
+
     let improved = true;
     let pass = 0;
-    while (improved && pass < 8) {
+    const orderDeadline = Date.now() + 250;
+    while (improved && pass < 6 && Date.now() <= orderDeadline) {
       improved = false;
       pass++;
       const n = bestPieces.length;
-      for (let i = 0; i < n; i++) {
-        for (let j = i + 1; j < n; j++) {
+      for (let i = 0; i < n && Date.now() <= orderDeadline; i++) {
+        for (let j = i + 1; j < n && Date.now() <= orderDeadline; j++) {
+          if (bestPieces[i].shapeKey && bestPieces[i].shapeKey === bestPieces[j].shapeKey) continue;
           // Thử hoán đổi 2 phần tử
           const swapped = bestPieces.slice();
           const tmp = swapped[i]; swapped[i] = swapped[j]; swapped[j] = tmp;
@@ -1470,17 +1477,26 @@
     return bestEval;
   }
 
+  function cloneBarEvalWithPieces(templateEv, newPieces) {
+    const placed = templateEv.placed.map((pl, idx) => Object.assign({}, pl, { piece: newPieces[idx] }));
+    const seq = templateEv.seq ? templateEv.seq.map((s, idx) => ({ piece: newPieces[idx], ori: s.ori })) : placed.map(pl => ({ piece: pl.piece, ori: pl.ori }));
+    return Object.assign({}, templateEv, { placed, seq });
+  }
+
   function solveProfile3D(profilePieces, rows, kerf, interlock, gap, opts3D) {
     const headTrim = Number(opts3D.headTrim || 0);
     const commonLine = Boolean(opts3D.commonLine);
     const commonKerf = opts3D.commonKerf != null ? Number(opts3D.commonKerf) : 0.2;
-    const deadline = opts3D.deadline || (Date.now() + 300);
+    const deadline = opts3D.deadline || (Date.now() + 1500);
     const calcOpts = { headTrim, interlock, kerf, gap, commonLine, commonKerf };
 
+    const oriCache = new Map();
     const enriched = profilePieces.map((raw, idx) => {
       const dims = resolvePieceEndProfiles(raw);
+      const shapeKey = `${Number(raw.length)}|${dims.st}|${dims.lp.join(',')}|${dims.rp.join(',')}|${raw.noFlip ? 1 : 0}|${raw.symmetric180 ? 1 : 0}`;
       const pObj = {
         uid: idx,
+        shapeKey,
         label: raw.label || '',
         profile: raw.profile || 'Chung',
         length: Number(raw.length),
@@ -1495,7 +1511,10 @@
         symmetric180: Boolean(raw.symmetric180),
         noFlip: Boolean(raw.noFlip)
       };
-      pObj.orientations = buildUniqueOrientations(pObj, interlock);
+      if (!oriCache.has(shapeKey)) {
+        oriCache.set(shapeKey, buildUniqueOrientations(pObj, interlock));
+      }
+      pObj.orientations = oriCache.get(shapeKey);
       pObj.maxBevelDepth = Math.max(0, ...pObj.lp, ...pObj.rp) / 10;
       return pObj;
     });
@@ -1553,65 +1572,128 @@
           continue;
         }
 
-        const barPieces = [pool.splice(seedIdx, 1)[0]];
-        let curEval = optimizeOrientationsViterbi(barPieces, calcOpts);
+        const seedPiece = pool.splice(seedIdx, 1)[0];
+        let barPieces = [seedPiece];
+        let seqEntries = [{ piece: seedPiece, ori: seedPiece.orientations[0] }];
+        let curEval = evalChainSequence(seqEntries, calcOpts);
 
-        // Tham lam xây chuỗi xét ghép đầu phải hoặc đầu trái để tối đa hóa độ lồng
-        while (pool.length && Date.now() <= deadline) {
-          const remSpace = usable - curEval.barUsed;
-          let bestCand = null;
+        const fillGreedyPass = () => {
+          while (pool.length) {
+            const remSpace = usable - curEval.barUsed;
+            if (remSpace < -0.01) break;
+            let bestCand = null;
+            const seenShapes = new Set();
+            const firstPlaced = curEval.placed[0];
+            const lastPlaced = curEval.placed[curEval.placed.length - 1];
 
-          const firstPlaced = curEval.placed[0];
-          const lastPlaced = curEval.placed[curEval.placed.length - 1];
+            for (let i = 0; i < pool.length; i++) {
+              const candPiece = pool[i];
+              if (seenShapes.has(candPiece.shapeKey)) continue;
+              seenShapes.add(candPiece.shapeKey);
+              if (candPiece.length - candPiece.maxBevelDepth * 2 > remSpace + kerf + 0.5) continue;
 
-          for (let i = 0; i < pool.length; i++) {
-            const candPiece = pool[i];
-            if (candPiece.length - candPiece.maxBevelDepth * 2 > remSpace + kerf + 0.5) continue;
+              for (let oi = 0; oi < candPiece.orientations.length; oi++) {
+                const candOri = candPiece.orientations[oi];
 
-            for (let oi = 0; oi < candPiece.orientations.length; oi++) {
-              const candOri = candPiece.orientations[oi];
-
-              // Thử nối vào đuôi phải
-              const linkRight = interlock ? calcInterlock(lastPlaced.ori.rp, candOri.lp, calcOpts) : { rawOverlap: 0, effectiveKerf: kerf, savedMm: 0 };
-              const addCostRight = candPiece.length - linkRight.rawOverlap + linkRight.effectiveKerf;
-              if (addCostRight <= remSpace + 0.01) {
-                const scoreR = linkRight.savedMm * 4 + candPiece.length * 0.05;
-                if (!bestCand || scoreR > bestCand.score + 1e-6) {
-                  bestCand = { poolIdx: i, pos: 'append', ori: candOri, score: scoreR };
+                // Thử nối vào đuôi phải
+                const linkRight = interlock ? calcInterlock(lastPlaced.ori.rp, candOri.lp, calcOpts) : { rawOverlap: 0, effectiveKerf: kerf, savedMm: 0 };
+                const addCostRight = candPiece.length - linkRight.rawOverlap + linkRight.effectiveKerf;
+                if (addCostRight <= remSpace + 0.01) {
+                  const scoreR = linkRight.savedMm * 4 + candPiece.length * 0.05;
+                  if (!bestCand || scoreR > bestCand.score + 1e-6) {
+                    bestCand = { poolIdx: i, pos: 'append', ori: candOri, score: scoreR };
+                  }
                 }
-              }
 
-              // Thử nối vào đầu trái
-              if (interlock && candPiece.maxBevelDepth > 0.2) {
-                const linkLeft = calcInterlock(candOri.rp, firstPlaced.ori.lp, calcOpts);
-                const addCostLeft = candPiece.length - linkLeft.rawOverlap + linkLeft.effectiveKerf;
-                if (addCostLeft <= remSpace + 0.01) {
-                  const scoreL = linkLeft.savedMm * 4 + candPiece.length * 0.05;
-                  if (!bestCand || scoreL > bestCand.score + 1e-6) {
-                    bestCand = { poolIdx: i, pos: 'prepend', ori: candOri, score: scoreL };
+                // Thử nối vào đầu trái
+                if (interlock && candPiece.maxBevelDepth > 0.2) {
+                  const linkLeft = calcInterlock(candOri.rp, firstPlaced.ori.lp, calcOpts);
+                  const addCostLeft = candPiece.length - linkLeft.rawOverlap + linkLeft.effectiveKerf;
+                  if (addCostLeft <= remSpace + 0.01) {
+                    const scoreL = linkLeft.savedMm * 4 + candPiece.length * 0.05;
+                    if (!bestCand || scoreL > bestCand.score + 1e-6) {
+                      bestCand = { poolIdx: i, pos: 'prepend', ori: candOri, score: scoreL };
+                    }
                   }
                 }
               }
             }
-          }
 
-          if (!bestCand) break;
-          const chosenPiece = pool.splice(bestCand.poolIdx, 1)[0];
-          if (bestCand.pos === 'prepend') barPieces.unshift(chosenPiece);
-          else barPieces.push(chosenPiece);
-          curEval = optimizeOrientationsViterbi(barPieces, calcOpts);
-          if (curEval.barUsed > usable + 0.01) {
-            // Rollback if rare global bound exceeds
-            if (bestCand.pos === 'prepend') barPieces.shift();
-            else barPieces.pop();
-            pool.push(chosenPiece);
-            curEval = optimizeOrientationsViterbi(barPieces, calcOpts);
-            break;
+            if (!bestCand) break;
+            const chosenPiece = pool.splice(bestCand.poolIdx, 1)[0];
+            const chosenEntry = { piece: chosenPiece, ori: bestCand.ori };
+            if (bestCand.pos === 'prepend') {
+              barPieces.unshift(chosenPiece);
+              seqEntries.unshift(chosenEntry);
+            } else {
+              barPieces.push(chosenPiece);
+              seqEntries.push(chosenEntry);
+            }
+            curEval = evalChainSequence(seqEntries, calcOpts);
+            if (curEval.barUsed > usable + 0.01) {
+              if (bestCand.pos === 'prepend') {
+                barPieces.shift();
+                seqEntries.shift();
+              } else {
+                barPieces.pop();
+                seqEntries.pop();
+              }
+              pool.push(chosenPiece);
+              curEval = evalChainSequence(seqEntries, calcOpts);
+              break;
+            }
+          }
+        };
+
+        fillGreedyPass();
+        let finalEv = optimizeSingleBarOrder(barPieces, usable, calcOpts);
+        // Nếu Viterbi lồng sâu hơn giúp thừa thêm chỗ trống, lấp tiếp phôi còn lại
+        if (pool.length && finalEv.barUsed < curEval.barUsed - 0.5) {
+          barPieces = finalEv.placed.map(pl => pl.piece);
+          seqEntries = finalEv.placed.map(pl => ({ piece: pl.piece, ori: pl.ori }));
+          curEval = finalEv;
+          const prevLen = barPieces.length;
+          fillGreedyPass();
+          if (barPieces.length > prevLen) {
+            finalEv = optimizeSingleBarOrder(barPieces, usable, calcOpts);
           }
         }
+        const finalPieces = finalEv.placed.map(pl => pl.piece);
+        rawBars.push({ ridx: binChoice.ridx, sd: binChoice.sd, pieces: finalPieces, ev: finalEv });
 
-        const finalEv = optimizeSingleBarOrder(barPieces, usable, calcOpts);
-        rawBars.push({ ridx: binChoice.ridx, sd: binChoice.sd, pieces: barPieces, ev: finalEv });
+        // Nhân bản nhanh cây mẫu tối ưu khi dùng cây nguyên không giới hạn và pool còn đủ bản sao
+        if ((binChoice.sd.qty === null || binChoice.sd.qty === undefined) && pool.length >= finalPieces.length && finalPieces.length >= 2) {
+          const needCounts = new Map();
+          for (let k = 0; k < finalPieces.length; k++) {
+            const sk = finalPieces[k].shapeKey;
+            needCounts.set(sk, (needCounts.get(sk) || 0) + 1);
+          }
+          while (pool.length >= finalPieces.length) {
+            const availCounts = new Map();
+            for (let i = 0; i < pool.length; i++) {
+              const sk = pool[i].shapeKey;
+              if (needCounts.has(sk)) availCounts.set(sk, (availCounts.get(sk) || 0) + 1);
+            }
+            let canClone = true;
+            for (const [sk, cnt] of needCounts.entries()) {
+              if ((availCounts.get(sk) || 0) < cnt) { canClone = false; break; }
+            }
+            if (!canClone) break;
+
+            const clonedPieces = new Array(finalPieces.length);
+            for (let k = 0; k < finalPieces.length; k++) {
+              const sk = finalPieces[k].shapeKey;
+              const matchIdx = pool.findIndex(x => x.shapeKey === sk);
+              clonedPieces[k] = pool.splice(matchIdx, 1)[0];
+            }
+            rawBars.push({
+              ridx: binChoice.ridx,
+              sd: binChoice.sd,
+              pieces: clonedPieces,
+              ev: cloneBarEvalWithPieces(finalEv, clonedPieces)
+            });
+          }
+        }
       }
 
       // Giai đoạn 2 liên cây: dồn phôi từ cây dư nhiều sang cây trước để giảm số cây

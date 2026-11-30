@@ -270,6 +270,9 @@ window.addEventListener('DOMContentLoaded', async () => {
       document.querySelectorAll('.bar-svg-inner').forEach(el => {
         el.style.width = state.cadZoomPct + '%';
       });
+      document.querySelectorAll('.bar-svg-scroll').forEach(el => {
+        el.dataset.zoomHigh = state.cadZoomPct >= 180 ? '1' : '0';
+      });
     };
   }
   if ($('btnCloseInspector')) $('btnCloseInspector').onclick = closeInspectorPanel;

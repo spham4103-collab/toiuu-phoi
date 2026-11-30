@@ -2,7 +2,7 @@
  * Service Worker - PWA cho Tối Ưu Xếp Phôi Thép Hình (xepphoi.cloud)
  * Chỉ cache trang chủ xếp phôi thuần trình duyệt và tự động xóa toàn bộ cache WMS cũ
  */
-const CACHE_NAME = 'toiuu-phoi-pwa-v40';
+const CACHE_NAME = 'toiuu-phoi-pwa-v41';
 const STATIC_ASSETS = [
   '/',
   '/index.html',

@@ -197,6 +197,39 @@ function main() {
     console.log('[OK] Test 5: Python #fusion= zlib roundtrip + SVG 0°/90° contour projection verified (zero NaN)');
   }
 
+  // Test 6: Regression test — 176 identical 250mm beveled round pipes (must pack <= 7 bars, 0 single-piece >5000mm waste bars)
+  {
+    const lp = Array.from({ length: 36 }, (_, k) => Math.floor(200 * (1 - Math.cos((k * 10 * Math.PI) / 180))));
+    const rp = Array.from({ length: 36 }, (_, k) => Math.floor(200 * (1 + Math.cos((k * 10 * Math.PI) / 180))));
+    const t0 = Date.now();
+    const res = RC.solve({
+      kerf: 2,
+      headTrim: 5,
+      commonLine: true,
+      commonKerf: 0.2,
+      interlock: true,
+      stock: [{ label: 'Cây 6000', length: 6000, clampTail: 80, qty: null, profile: 'Ống Ø19x1.2' }],
+      parts: [{
+        label: 'Ong_D19_L250',
+        profile: 'Ống Ø19x1.2',
+        length: 250,
+        qty: 176,
+        st: 'round',
+        w: 19,
+        h: 19,
+        t: 1.2,
+        lp,
+        rp
+      }]
+    });
+    const elapsedMs = Date.now() - t0;
+    assert(res.bars.length <= 7, `Expected <= 7 bars for 176x 250mm pipes, got ${res.bars.length}`);
+    assert.strictEqual(res.totalPiecesCut, 176, `Expected 176 total pieces cut, got ${res.totalPiecesCut}`);
+    const badBars = res.bars.filter(b => b.cuts.length === 1 && b.waste > 5000);
+    assert.strictEqual(badBars.length, 0, `Found ${badBars.length} single-piece bar(s) with >5000mm waste`);
+    console.log(`[OK] Test 6: 176x Ống Ø19 L250 packed into ${res.bars.length} bars (cuts=${res.totalPiecesCut}, patterns=${res.patterns.length}, ${elapsedMs}ms)`);
+  }
+
   console.log('\n✅ ALL_LEVEL3_3D_INTERLOCK_TESTS_PASSED');
 }
 

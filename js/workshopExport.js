@@ -311,18 +311,20 @@
         // Common-line glow + Interlock saving badge between piece i-1 and i
         if (pIdx > 0) {
           var prevG = pieces[pIdx - 1];
-          var seamX = xToPx(x0 + (contour && contour.leftFront ? ((contour.leftFront[0].x - x0) + (contour.leftFront[contour.leftFront.length - 1].x - x0)) / 2 : 0));
           var jointMidX = (xToPx(prevG.xEnd != null ? prevG.xEnd : x0) + xToPx(x0)) / 2;
+          var prevSpanPx = xToPx(prevG.xEnd != null ? prevG.xEnd : x0) - xToPx(prevG.xStart != null ? prevG.xStart : 0);
+          var isDenseJoint = (pieces.length > 10) || (spanPx < 45) || (prevSpanPx < 45);
+          var denseCls = isDenseJoint ? ' class="svg-joint-label svg-joint-dense"' : ' class="svg-joint-label"';
 
           if (cutObj.isCommonLinePrev) {
             bodyHtml.push('<line x1="' + jointMidX + '" y1="' + (ty - 2) + '" x2="' + jointMidX + '" y2="' + (tb + 2) + '" stroke="#06B6D4" stroke-width="2.2" stroke-dasharray="3 2"/>');
             if (tIdx === tracks.length - 1) {
-              bodyHtml.push('<text x="' + jointMidX + '" y="' + (tb + 13) + '" text-anchor="middle" font-size="8.2" font-weight="800" fill="#0891B2">✂️ Chung đường</text>');
+              bodyHtml.push('<text' + denseCls + ' x="' + jointMidX + '" y="' + (tb + 13) + '" text-anchor="middle" font-size="8.2" font-weight="800" fill="#0891B2">✂️ Chung đường</text>');
             }
           }
           if ((cutObj.overlapPrevMm || 0) > 0.8 && tIdx === tracks.length - 1) {
             var yOv = cutObj.isCommonLinePrev ? (tb + 25) : (tb + 13);
-            bodyHtml.push('<text x="' + jointMidX + '" y="' + yOv + '" text-anchor="middle" font-size="8.5" font-weight="800" fill="#15803D">⇄ -' + numVN(cutObj.overlapPrevMm, 1) + 'mm</text>');
+            bodyHtml.push('<text' + denseCls + ' x="' + jointMidX + '" y="' + yOv + '" text-anchor="middle" font-size="8.5" font-weight="800" fill="#15803D">⇄ -' + numVN(cutObj.overlapPrevMm, 1) + 'mm</text>');
           }
         }
       });

@@ -35,6 +35,7 @@ const state = {
   workbenchCollapsed: false,
   selectedInspectTarget: null,
   expandedBarPatterns: {},
+  expandedPillsPatterns: {},
   result: null,
   currentProjectName: '',
   currentProjectCustomer: '',

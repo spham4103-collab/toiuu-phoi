@@ -806,22 +806,46 @@ function renderPatternsGrouped(res) {
         selectedCutIdx: selCutIdx
       });
 
-      const pillsHTML = L.pieces.map((g, cIdx) => {
-        const c = g.c || {};
-        const partIdx = state.parts.findIndex(x => x.id === c.label);
-        const originalPart = partIdx >= 0 ? state.parts[partIdx] : null;
-        const nameTxt = originalPart && originalPart.name ? originalPart.name : `CT#${cIdx + 1}`;
-        const rotDeg = (c.rotStep || 0) * 10;
-        const x0 = g.xStart != null ? g.xStart : 0;
-        const x1 = g.xEnd != null ? g.xEnd : (x0 + (c.length || 0));
-        return `
-          <span class="pattern-item-pill" style="cursor:pointer;" data-insp-pat="${cacheIdx}" data-insp-cut="${cIdx}" title="Bấm để soi chi tiết mối ghép">
-            <i style="--c: ${getColor(partIdx >= 0 ? partIdx : cIdx)};"></i>
-            <b>#${cIdx + 1}</b> ${escapeHtml(nameTxt)} · <b>${numVN(c.length)} mm</b>
-            <span style="color:#475569;font-size:11px;">(${numVN(x0, 1)}→${numVN(x1, 1)}${rotDeg ? ` · ↻${rotDeg}°` : ''}${c.flip ? ' · ⇄' : ''})</span>
-          </span>
+      const isDensePills = L.pieces.length > 10;
+      const pillsExpanded = Boolean(state.expandedPillsPatterns && state.expandedPillsPatterns[cacheIdx]);
+      let pillsHTML = '';
+      if (isDensePills && !pillsExpanded) {
+        const distinctNames = new Set(L.pieces.map(g => {
+          const c = g.c || {};
+          const partIdx = state.parts.findIndex(x => x.id === c.label);
+          const originalPart = partIdx >= 0 ? state.parts[partIdx] : null;
+          return `${originalPart && originalPart.name ? originalPart.name : 'CT'}|${c.length}`;
+        }));
+        const firstG = L.pieces[0] || { c: {} };
+        const firstIdx = state.parts.findIndex(x => x.id === (firstG.c && firstG.c.label));
+        const firstName = (firstIdx >= 0 && state.parts[firstIdx].name) ? state.parts[firstIdx].name : (p.profile || 'Chi tiết');
+        const summaryTxt = distinctNames.size === 1
+          ? `<b>${L.pieces.length} đoạn giống nhau</b> · ${escapeHtml(firstName)} · <b>${numVN(firstG.c.length)} mm</b>`
+          : `<b>${L.pieces.length} đoạn cắt</b> (${distinctNames.size} loại chi tiết trên cây)`;
+        pillsHTML = `
+          <div class="pattern-pills-summary">
+            <span>📦 ${summaryTxt}</span>
+            <button type="button" class="btn btn-soft btn-sm btn-toggle-pills-pat" data-cache-idx="${cacheIdx}" style="font-size:11px;padding:2px 8px;">Xem chi tiết ${L.pieces.length} đoạn ▾</button>
+          </div>
         `;
-      }).join('');
+      } else {
+        pillsHTML = L.pieces.map((g, cIdx) => {
+          const c = g.c || {};
+          const partIdx = state.parts.findIndex(x => x.id === c.label);
+          const originalPart = partIdx >= 0 ? state.parts[partIdx] : null;
+          const nameTxt = originalPart && originalPart.name ? originalPart.name : `CT#${cIdx + 1}`;
+          const rotDeg = (c.rotStep || 0) * 10;
+          const x0 = g.xStart != null ? g.xStart : 0;
+          const x1 = g.xEnd != null ? g.xEnd : (x0 + (c.length || 0));
+          return `
+            <span class="pattern-item-pill" style="cursor:pointer;" data-insp-pat="${cacheIdx}" data-insp-cut="${cIdx}" title="Bấm để soi chi tiết mối ghép">
+              <i style="--c: ${getColor(partIdx >= 0 ? partIdx : cIdx)};"></i>
+              <b>#${cIdx + 1}</b> ${escapeHtml(nameTxt)} · <b>${numVN(c.length)} mm</b>
+              <span style="color:#475569;font-size:11px;">(${numVN(x0, 1)}→${numVN(x1, 1)}${rotDeg ? ` · ↻${rotDeg}°` : ''}${c.flip ? ' · ⇄' : ''})</span>
+            </span>
+          `;
+        }).join('') + (isDensePills ? `<button type="button" class="btn btn-soft btn-sm btn-toggle-pills-pat" data-cache-idx="${cacheIdx}" style="font-size:11px;padding:2px 8px;">Thu gọn ▴</button>` : '');
+      }
 
       const isExpanded = Boolean(state.expandedBarPatterns[cacheIdx]);
       const expandChipsHtml = (p.count > 1 && isExpanded)
@@ -829,6 +853,7 @@ function renderPatternsGrouped(res) {
         : '';
 
       const patNo = (p.barNos && p.barNos[0]) || (cacheIdx + 1);
+      const isZoomHigh = (state.cadZoomPct || 100) >= 180 ? '1' : '0';
       patternsHTML += `
         <div class="pattern-card">
           <div class="pattern-header" style="display:flex; align-items:center; flex-wrap:wrap; gap:8px;">
@@ -844,7 +869,7 @@ function renderPatternsGrouped(res) {
             </button>
           </div>
 
-          <div class="bar-svg-scroll">
+          <div class="bar-svg-scroll" data-zoom-high="${isZoomHigh}">
             <div class="bar-svg-inner" style="width:${state.cadZoomPct || 100}%;">
               ${svgHtml}
             </div>
@@ -877,11 +902,18 @@ function renderPatternsGrouped(res) {
     };
   });
 
-  // Wire expand identical bars button
+  // Wire expand identical bars & dense pills buttons
   container.querySelectorAll('.btn-toggle-expand-pat').forEach(btn => {
     btn.onclick = () => {
       const idx = btn.dataset.cacheIdx;
       state.expandedBarPatterns[idx] = !state.expandedBarPatterns[idx];
+      renderPatternsGrouped(state.result);
+    };
+  });
+  container.querySelectorAll('.btn-toggle-pills-pat').forEach(btn => {
+    btn.onclick = () => {
+      const idx = btn.dataset.cacheIdx;
+      state.expandedPillsPatterns[idx] = !state.expandedPillsPatterns[idx];
       renderPatternsGrouped(state.result);
     };
   });
