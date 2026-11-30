@@ -153,6 +153,91 @@ function loadUserCase() {
   showToast('Đã nạp mẫu 18 chi tiết Hộp 30x30x1.8!');
 }
 
+function restoreTabSessionDraft() {
+  if (typeof loadTabSessionDraft !== 'function') return false;
+  const draft = loadTabSessionDraft();
+  if (!draft) return false;
+  state.currentProjectName = draft.currentProjectName || '';
+  state.currentProjectNotes = draft.currentProjectNotes || '';
+  state.drawingSource = draft.drawingSource || '';
+  state.activeProfiles = Array.isArray(draft.activeProfiles) && draft.activeProfiles.length ? draft.activeProfiles : ['Hộp 30x30x1.8'];
+  state.selectedTabProfile = draft.selectedTabProfile || 'ALL';
+  state.resultFilterProfile = draft.resultFilterProfile || 'ALL';
+  state.method = draft.method || 'cnc';
+  state.kerf = draft.kerf != null ? Number(draft.kerf) : 2;
+  state.clamp = draft.clamp != null ? Number(draft.clamp) : 120;
+  state.headTrim = draft.headTrim != null ? Number(draft.headTrim) : 5;
+  state.commonLine = draft.commonLine != null ? Boolean(draft.commonLine) : true;
+  state.commonKerf = draft.commonKerf != null ? Number(draft.commonKerf) : 0.2;
+  state.interlock = draft.interlock != null ? Boolean(draft.interlock) : true;
+  state.gap = draft.gap != null ? Number(draft.gap) : 0;
+  state.cadViewMode = draft.cadViewMode || 'front';
+  state.cadZoomPct = Number(draft.cadZoomPct) || 100;
+  state.parts = (Array.isArray(draft.parts) ? draft.parts : []).map(p => Object.assign({}, p, makePartEndFromStyle(p)));
+  state.stock = Array.isArray(draft.stock) ? draft.stock : [];
+
+  updateDrawingMetaBanner();
+  updateInputsFromState();
+  renderProfileTabs();
+  renderActiveProfileBanner();
+  renderPartsList();
+  renderStockList();
+  if (state.parts.some(p => Number(p.length) > 0 && Number(p.qty) > 0)) {
+    calculateOptimization(false);
+  } else {
+    renderResults(null);
+  }
+  return true;
+}
+
+function addSmartCutLinesFromText(rawText) {
+  if (!window.parseSmartCutBatch) return 0;
+  const allProfs = Array.from(new Set([...(state.activeProfiles || []), ...(state.savedProfiles || [])])).filter(Boolean);
+  const defProf = (state.selectedTabProfile && state.selectedTabProfile !== 'ALL')
+    ? state.selectedTabProfile
+    : (state.activeProfiles[0] || 'Hộp 30×30×1.8');
+  const parsedList = window.parseSmartCutBatch(rawText, { existingProfiles: allProfs, defaultProfile: defProf });
+  if (!parsedList.length) return 0;
+
+  parsedList.forEach((item, idx) => {
+    const part = Object.assign({
+      id: makeId('p_smart_' + idx),
+      name: item.name,
+      profile: item.profile,
+      length: item.length,
+      qty: item.qty,
+      style: item.style,
+      cutL: item.cutL,
+      cutR: item.cutR,
+      mat: item.mat,
+      st: item.sectionType,
+      w: item.w,
+      h: item.h,
+      t: item.t
+    });
+    Object.assign(part, makePartEndFromStyle(part));
+    state.parts.push(part);
+    if (!state.activeProfiles.includes(part.profile)) {
+      state.activeProfiles.push(part.profile);
+    }
+    ensureStockForProfile(part.profile);
+  });
+
+  if (parsedList.length > 1 && state.activeProfiles.length > 1) {
+    state.selectedTabProfile = 'ALL';
+  } else if (parsedList.length === 1) {
+    state.selectedTabProfile = parsedList[0].profile;
+  }
+
+  ensureProfilesConsistency();
+  renderProfileTabs();
+  renderActiveProfileBanner();
+  renderPartsList();
+  renderStockList();
+  calculateOptimization(false);
+  return parsedList.length;
+}
+
 function resetWorkspaceBlank() {
   state.currentProjectName = '';
   state.currentProjectNotes = '';
@@ -214,6 +299,13 @@ function ensureProfilesConsistency() {
   }
 }
 
+function syncProfileDatalist() {
+  const dl = $('profileOptionsDatalist');
+  if (!dl) return;
+  const allProfs = Array.from(new Set([...(state.activeProfiles || []), ...(state.savedProfiles || [])])).filter(Boolean);
+  dl.innerHTML = allProfs.map(p => `<option value="${escapeHtml(p)}"></option>`).join('');
+}
+
 function getProfileOptionsHtml(currentProfile) {
   const allProfs = Array.from(new Set([...(state.activeProfiles || []), ...(state.savedProfiles || []), currentProfile])).filter(Boolean);
   return allProfs.map(p => `<option value="${escapeHtml(p)}" ${p === currentProfile ? 'selected' : ''}>${escapeHtml(p)}</option>`).join('');
@@ -221,6 +313,7 @@ function getProfileOptionsHtml(currentProfile) {
 
 function renderProfileTabs() {
   ensureProfilesConsistency();
+  syncProfileDatalist();
   const container = $('profileTabsBar');
   if (!container) return;
   container.innerHTML = '';
@@ -350,9 +443,7 @@ function renderPartsList() {
           <input type="text" value="${escapeHtml(part.name || '')}" placeholder="Tên chi tiết (vd: Giằng L1150)" data-f="name" style="flex:1;">
         </div>
         <div class="end-shape-row">
-          <select class="row-profile-select" data-id="${part.id}" style="height:22px; padding:0 5px; font-size:11px; font-weight:700; border-radius:5px; border:1px solid #CBD5E1; background:#F8FAFC; color:var(--p);">
-            ${getProfileOptionsHtml(part.profile)}
-          </select>
+          <input type="text" list="profileOptionsDatalist" class="row-profile-input" value="${escapeHtml(part.profile || '')}" data-id="${part.id}" title="Chọn hoặc gõ quy cách mới (vd: Hộp 25x50x1.5, Ống Ø60x2)">
           ${part._has3DMesh ? `<span style="font-size:10px; font-weight:800; color:#0369A1; background:#E0F2FE; border-radius:4px; padding:2px 6px;" title="Biên dạng 36 điểm trích trực tiếp từ khối 3D CAD Fusion 360">🔷 3D CAD (36đ)</span>` : ''}
           <span class="end-pill-grp" title="Hình dáng đầu Trái">
             <b>Trái:</b>
@@ -395,15 +486,74 @@ function renderPartsList() {
         : ((upd.cutL.type !== 'flat' || upd.cutR.type !== 'flat') ? 'ke1' : 'thang');
     };
 
-    row.querySelector('[data-f="name"]').oninput = e => {
+    const applySmartFillToRow = (rawStr) => {
+      if (!window.parseSmartCutLine) return false;
+      const allProfs = Array.from(new Set([...(state.activeProfiles || []), ...(state.savedProfiles || [])])).filter(Boolean);
+      const parsed = window.parseSmartCutLine(rawStr, { existingProfiles: allProfs });
+      if (!parsed) return false;
+      part.name = parsed.name;
+      part.profile = parsed.profile;
+      part.length = parsed.length;
+      part.qty = parsed.qty;
+      part.style = parsed.style;
+      part.cutL = parsed.cutL;
+      part.cutR = parsed.cutR;
+      part.mat = parsed.mat;
+      part.st = parsed.sectionType;
+      part.w = parsed.w;
+      part.h = parsed.h;
+      part.t = parsed.t;
+      refreshPartContours();
+      if (!state.activeProfiles.includes(part.profile)) state.activeProfiles.push(part.profile);
+      ensureProfilesConsistency();
+      ensureStockForProfile(part.profile);
+      renderProfileTabs();
+      renderActiveProfileBanner();
+      renderStockList();
+      renderPartsList();
+      calculateOptimization(false);
+      return true;
+    };
+
+    const nameInp = row.querySelector('[data-f="name"]');
+    nameInp.oninput = e => {
       part.name = e.target.value;
       autoRecalc();
     };
+    nameInp.onkeydown = e => {
+      if (e.key === 'Enter' && (!part.length || Number(part.length) <= 0)) {
+        if (applySmartFillToRow(nameInp.value)) {
+          e.preventDefault();
+          showToast('⚡ Đã tự động tách chi tiết từ chuỗi nhập!');
+        }
+      }
+    };
 
-    row.querySelector('.row-profile-select').onchange = e => {
-      part.profile = e.target.value;
+    const profInp = row.querySelector('.row-profile-input');
+    const commitProfileInput = () => {
+      const val = String(profInp.value || '').trim();
+      if (!val) {
+        profInp.value = part.profile || '';
+        return;
+      }
+      if ((!part.length || Number(part.length) <= 0) && applySmartFillToRow(val)) {
+        showToast('⚡ Đã tự động tách quy cách, chiều dài và SL!');
+        return;
+      }
+      const allProfs = Array.from(new Set([...(state.activeProfiles || []), ...(state.savedProfiles || [])])).filter(Boolean);
+      const info = window.normalizeProfileInfo ? window.normalizeProfileInfo(val, allProfs) : { profile: val };
+      const newProf = info ? info.profile : val;
+      if (newProf === part.profile && profInp.value === newProf) return;
+      part.profile = newProf;
+      if (info && info.sectionType) {
+        part.st = info.sectionType;
+        part.w = info.w;
+        part.h = info.h;
+        part.t = info.t;
+      }
       part.mat = extractMatFromProfile(part.profile);
       refreshPartContours();
+      if (!state.activeProfiles.includes(part.profile)) state.activeProfiles.push(part.profile);
       ensureProfilesConsistency();
       ensureStockForProfile(part.profile);
       renderProfileTabs();
@@ -411,6 +561,13 @@ function renderPartsList() {
       renderStockList();
       renderPartsList();
       autoRecalc();
+    };
+    profInp.onchange = commitProfileInput;
+    profInp.onkeydown = e => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        commitProfileInput();
+      }
     };
 
     ['L', 'R'].forEach(side => {
@@ -536,6 +693,7 @@ function calculateOptimization(shouldScroll = false) {
     renderResults(null);
     renderProfileTabs();
     renderActiveProfileBanner();
+    if (typeof saveTabSessionDraft === 'function') saveTabSessionDraft();
     if (shouldScroll) showToast('Vui lòng nhập ít nhất 1 chi tiết có chiều dài và số lượng!');
     return;
   }
@@ -558,6 +716,7 @@ function calculateOptimization(shouldScroll = false) {
   state.commonLine = $('chkCommonLine') ? $('chkCommonLine').checked : state.commonLine;
 
   state.stock.forEach(s => { s.clamp = state.clamp; });
+  if (typeof saveTabSessionDraft === 'function') saveTabSessionDraft();
 
   const engineData = {
     use3DSolver: true,
@@ -1002,6 +1161,8 @@ if (typeof window !== 'undefined') {
   window.loadMultiProfilePreset = loadMultiProfilePreset;
   window.loadUserCase = loadUserCase;
   window.resetWorkspaceBlank = resetWorkspaceBlank;
+  window.restoreTabSessionDraft = restoreTabSessionDraft;
+  window.addSmartCutLinesFromText = addSmartCutLinesFromText;
   window.updateInputsFromState = updateInputsFromState;
   window.ensureProfilesConsistency = ensureProfilesConsistency;
   window.getProfileOptionsHtml = getProfileOptionsHtml;

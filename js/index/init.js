@@ -80,8 +80,86 @@ window.addEventListener('DOMContentLoaded', async () => {
   renderMemoryLibraryChips();
   if (typeof initIgsFusionEvents === 'function') initIgsFusionEvents();
 
-  if ($('inpDrawingName')) $('inpDrawingName').oninput = e => { state.currentProjectName = e.target.value; };
-  if ($('inpDrawingNote')) $('inpDrawingNote').oninput = e => { state.currentProjectNotes = e.target.value; };
+  if ($('inpDrawingName')) $('inpDrawingName').oninput = e => {
+    state.currentProjectName = e.target.value;
+    if (typeof saveTabSessionDraft === 'function') saveTabSessionDraft();
+  };
+  if ($('inpDrawingNote')) $('inpDrawingNote').oninput = e => {
+    state.currentProjectNotes = e.target.value;
+    if (typeof saveTabSessionDraft === 'function') saveTabSessionDraft();
+  };
+
+  // Smart Quick-Add Bar (single line + multiline paste + live preview)
+  const smartInp = $('inpSmartQuickAdd');
+  const smartPrev = $('smartQuickPreview');
+  const smartBtn = $('btnSmartQuickAdd');
+  if (smartInp && smartPrev) {
+    const updateSmartPreview = () => {
+      const txt = String(smartInp.value || '').trim();
+      if (!txt) {
+        smartPrev.style.display = 'none';
+        smartPrev.classList.remove('is-err');
+        smartPrev.textContent = '';
+        return;
+      }
+      const allProfs = Array.from(new Set([...(state.activeProfiles || []), ...(state.savedProfiles || [])])).filter(Boolean);
+      const defProf = (state.selectedTabProfile && state.selectedTabProfile !== 'ALL')
+        ? state.selectedTabProfile
+        : (state.activeProfiles[0] || 'Hộp 30×30×1.8');
+      const lines = txt.split(/\r?\n/).filter(l => l.trim());
+      if (lines.length > 1) {
+        const batch = window.parseSmartCutBatch ? window.parseSmartCutBatch(txt, { existingProfiles: allProfs, defaultProfile: defProf }) : [];
+        smartPrev.style.display = 'flex';
+        if (batch.length) {
+          smartPrev.classList.remove('is-err');
+          smartPrev.innerHTML = `<span>✔ Nhận diện <b>${batch.length}/${lines.length}</b> dòng hợp lệ · Nhấn <b>Thêm nhanh</b> hoặc <b>Enter</b></span>`;
+        } else {
+          smartPrev.classList.add('is-err');
+          smartPrev.textContent = '⚠ Chưa nhận diện được chiều dài hợp lệ trong các dòng đã dán.';
+        }
+        return;
+      }
+      const p = window.parseSmartCutLine ? window.parseSmartCutLine(txt, { existingProfiles: allProfs, defaultProfile: defProf }) : null;
+      smartPrev.style.display = 'flex';
+      if (p) {
+        smartPrev.classList.remove('is-err');
+        const stLabel = p.sectionType === 'round' ? `Tròn Ø${p.w}` : (p.sectionType === 'square' ? `Vuông ${p.w}×${p.h}` : (p.sectionType === 'rect' ? `Chữ nhật ${p.w}×${p.h}` : 'Thép hình'));
+        const cutLabel = p.style === 'thang' ? 'Thẳng' : (p.style === 'saddle' ? 'Hàm ếch' : (p.style === 'ke1' ? `Vát 1 đầu ${p.cutR.angleDeg || 45}°` : `Vát 2 đầu ${p.cutR.angleDeg || 45}°`));
+        smartPrev.innerHTML = `<span>✔ Quy cách: <b>${escapeHtml(p.profile)}</b> (${stLabel}) · Dài: <b>${numVN(p.length)} mm</b> · SL: <b>${p.qty}</b> · Kiểu: <b>${cutLabel}</b>${p.name ? ` · Tên: <i>${escapeHtml(p.name)}</i>` : ''}</span>`;
+      } else {
+        smartPrev.classList.add('is-err');
+        smartPrev.textContent = 'Gõ thêm chiều dài (vd: L1000 hoặc 1000) để xem trước và nhấn Enter...';
+      }
+    };
+
+    const submitSmartInput = (rawVal) => {
+      const val = rawVal != null ? rawVal : smartInp.value;
+      const added = typeof addSmartCutLinesFromText === 'function' ? addSmartCutLinesFromText(val) : 0;
+      if (added > 0) {
+        smartInp.value = '';
+        updateSmartPreview();
+        showToast(`⚡ Đã thêm nhanh ${added} dòng chi tiết!`);
+      } else {
+        showToast('⚠️ Chưa nhận diện được chiều dài cắt hợp lệ (vd: Hộp 20x20x1 L1000 SL 10)');
+      }
+    };
+
+    smartInp.addEventListener('input', updateSmartPreview);
+    smartInp.addEventListener('keydown', e => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        submitSmartInput();
+      }
+    });
+    smartInp.addEventListener('paste', e => {
+      const pasted = e.clipboardData ? e.clipboardData.getData('text') : '';
+      if (pasted && pasted.includes('\n')) {
+        e.preventDefault();
+        submitSmartInput(pasted);
+      }
+    });
+    if (smartBtn) smartBtn.onclick = () => submitSmartInput();
+  }
 
   // Collapse / Expand input panel 1-click for 100% viewport CAD view
   if ($('btnToggleWorkbenchPanel') && $('workbenchInputGrid')) {
@@ -355,12 +433,19 @@ window.addEventListener('DOMContentLoaded', async () => {
     };
   }
 
-  // Boot directly
+  // Boot directly: #fusion= -> per-tab sessionStorage draft -> clean blank workspace
   const loadedFromFusion = await checkAndLoadFusionHash();
-  if (!loadedFromFusion) {
-    loadMultiProfilePreset();
+  if (loadedFromFusion) {
+    if (typeof saveTabSessionDraft === 'function') saveTabSessionDraft();
+  } else if (typeof restoreTabSessionDraft === 'function' && restoreTabSessionDraft()) {
+    // Restored this tab's own draft from sessionStorage
+  } else {
+    resetWorkspaceBlank();
   }
-  window.addEventListener('hashchange', () => checkAndLoadFusionHash());
+  window.addEventListener('hashchange', async () => {
+    const ok = await checkAndLoadFusionHash();
+    if (ok && typeof saveTabSessionDraft === 'function') saveTabSessionDraft();
+  });
 });
 
 if (typeof window !== 'undefined') window.initNetworkAndPWA = initNetworkAndPWA;

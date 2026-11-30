@@ -2003,3 +2003,60 @@
       border-radius: 8px;
       padding: 5px 10px;
     }
+    /* Smart Quick-Add Bar & Row Profile Combobox */
+    .smart-quick-box {
+      background: #F0FDFA;
+      border: 1.5px solid #99F6E4;
+      border-radius: 10px;
+      padding: 8px 10px;
+    }
+    .smart-quick-row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    .smart-quick-input {
+      flex: 1;
+      min-height: 36px;
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid #CBD5E1;
+      background: #FFFFFF;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--dark);
+    }
+    .smart-quick-input:focus {
+      outline: none;
+      border-color: var(--p);
+      box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.14);
+    }
+    .smart-quick-preview {
+      margin-top: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      color: #0B3B38;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .smart-quick-preview.is-err {
+      color: #B91C1C;
+    }
+    .row-profile-input {
+      height: 24px;
+      width: 138px;
+      padding: 0 6px;
+      font-size: 11px;
+      font-weight: 700;
+      border-radius: 5px;
+      border: 1px solid #CBD5E1;
+      background: #F8FAFC;
+      color: var(--p);
+    }
+    .row-profile-input:focus {
+      outline: none;
+      border-color: var(--p);
+      background: #FFFFFF;
+    }

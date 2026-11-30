@@ -3,14 +3,32 @@
  * Quản lý danh sách quy cách thép hình chọn nhanh (chạy trực tiếp trong bộ nhớ phiên, không lưu CSDL)
  */
 
+const SAVED_PROFILES_LOCAL_KEY = 'xepphoi_saved_profiles_v1';
+
 function initSavedProfiles() {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem(SAVED_PROFILES_LOCAL_KEY);
+      if (raw) {
+        const arr = JSON.parse(raw);
+        if (Array.isArray(arr) && arr.length) {
+          state.savedProfiles = arr.map(x => String(x || '').trim()).filter(Boolean);
+          return;
+        }
+      }
+    }
+  } catch (e) {}
   if (!Array.isArray(state.savedProfiles) || !state.savedProfiles.length) {
     state.savedProfiles = DEFAULT_SAVED_PROFILES.slice();
   }
 }
 
 function saveProfilesLibrary() {
-  // Pure browser session — no DB/cloud write
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(SAVED_PROFILES_LOCAL_KEY, JSON.stringify(state.savedProfiles || []));
+    }
+  } catch (e) {}
 }
 
 function addProfileToMemory(pName) {
@@ -18,6 +36,7 @@ function addProfileToMemory(pName) {
   if (!pName) return;
   if (!state.savedProfiles.includes(pName)) {
     state.savedProfiles.push(pName);
+    saveProfilesLibrary();
   }
   if (!state.activeProfiles.includes(pName)) {
     state.activeProfiles.push(pName);
@@ -36,6 +55,7 @@ function addProfileToMemory(pName) {
 function removeProfileFromMemory(pName, e) {
   if (e) e.stopPropagation();
   state.savedProfiles = state.savedProfiles.filter(p => p !== pName);
+  saveProfilesLibrary();
   renderMemoryLibraryChips();
   showToast(`Đã ẩn "${pName}" khỏi thanh chọn nhanh`);
 }

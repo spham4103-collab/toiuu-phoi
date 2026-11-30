@@ -137,7 +137,16 @@
         <div id="activeProfileBannerWrap"></div>
 
         <div class="xp-sticky-entry" id="indexPartsStickyEntry" style="padding:8px 0 10px; margin-bottom:0;">
-          <div class="action-row" style="margin-top:0;">
+          <div class="smart-quick-box" id="smartQuickAddBox">
+            <div class="smart-quick-row">
+              <input type="text" id="inpSmartQuickAdd" class="smart-quick-input"
+                placeholder="Nhập nhanh (vd: Hộp 20x20x1 L1000 SL 10 · 40x80x2 1250 x5 · D34x1.4 L800 SL 12 ke 2)... rồi nhấn Enter"
+                autocomplete="off">
+              <button type="button" class="btn btn-p btn-sm" id="btnSmartQuickAdd">⚡ Thêm nhanh</button>
+            </div>
+            <div class="smart-quick-preview" id="smartQuickPreview" style="display:none;"></div>
+          </div>
+          <div class="action-row" style="margin-top:8px;">
             <button class="btn btn-p btn-sm" id="btnAddPart">+ Thêm chi tiết</button>
             <button class="btn btn-soft btn-sm" id="btnQuickExcel">📊 Nhập Excel</button>
             <button class="btn btn-soft btn-sm" id="btnQuickPaste">📋 Dán Excel</button>
@@ -450,9 +459,11 @@
     </div>
   </div>
 
+  <datalist id="profileOptionsDatalist"></datalist>
   <div id="toast">Thông báo</div>
 
   <script src="js/index/state.js"></script>
+  <script src="js/index/smart-input.js"></script>
   <script src="js/index/profile-memory.js"></script>
   <script src="js/index/nesting-ui.js"></script>
   <script src="js/index/export-import.js"></script>

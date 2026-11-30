@@ -289,6 +289,36 @@ def run_e2e():
             assert len(supabase_requests) == 0, f"Unexpected Supabase requests: {supabase_requests}"
             assert len(page_errors) == 0, f"Page JS errors: {page_errors}"
             assert len(console_errors) == 0, f"Console errors: {console_errors}"
+
+            # 8. Smart Quick-Add + Row Profile Combobox + Multi-tab sessionStorage isolation
+            page.fill("#inpSmartQuickAdd", "Ống D34x1.4 L800 SL 12")
+            page.wait_for_selector("#smartQuickPreview", state="visible", timeout=3000)
+            prev_txt = page.locator("#smartQuickPreview").inner_text()
+            assert "Ống Ø34×1.4" in prev_txt and "800 mm" in prev_txt, f"Unexpected preview: {prev_txt}"
+            page.locator("#inpSmartQuickAdd").press("Enter")
+            page.wait_for_timeout(200)
+            assert page.locator(".parts-row").count() >= 1, "Smart Quick-Add should insert row"
+
+            # Verify draft is stored in sessionStorage (not localStorage) & reloads on F5
+            has_session_draft = page.evaluate("Boolean(sessionStorage.getItem('xepphoi_tab_draft_v1'))")
+            has_local_draft = page.evaluate("Boolean(localStorage.getItem('xepphoi_tab_draft_v1'))")
+            assert has_session_draft is True and has_local_draft is False, "Draft must be in sessionStorage only"
+            page.reload(wait_until="networkidle")
+            page.wait_for_selector(".parts-row", timeout=5000)
+            assert page.locator("#inpDrawingName").input_value() == "Ban_Thao_Tac_F360_Demo"
+
+            # Open Tab 2 in same browser context -> must start clean (0 parts), independent of Tab 1!
+            page2 = context.new_page()
+            page2.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
+            page2.on("pageerror", lambda err: page_errors.append(str(err)))
+            page2.goto(base_url, wait_until="networkidle")
+            page2.wait_for_timeout(300)
+            assert page2.locator(".parts-row").count() == 0, "New clean tab must not pull parts from Tab 1"
+            page2.close()
+            print("[OK] E2E 8: Smart Quick-Add preview/Enter + sessionStorage F5 reload + multi-tab isolation verified")
+
+            assert len(page_errors) == 0, f"Page JS errors: {page_errors}"
+            assert len(console_errors) == 0, f"Console errors: {console_errors}"
             browser.close()
     finally:
         proc.terminate()

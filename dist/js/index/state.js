@@ -218,6 +218,57 @@ function escapeHtml(str) {
   return String(str == null ? '' : str).replace(/[&<>"']/g, s => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[s]));
 }
 
+const TAB_DRAFT_SESSION_KEY = 'xepphoi_tab_draft_v1';
+
+function saveTabSessionDraft() {
+  if (typeof sessionStorage === 'undefined') return;
+  try {
+    const payload = {
+      v: 1,
+      currentProjectName: state.currentProjectName || '',
+      currentProjectNotes: state.currentProjectNotes || '',
+      drawingSource: state.drawingSource || '',
+      activeProfiles: Array.isArray(state.activeProfiles) ? state.activeProfiles : [],
+      selectedTabProfile: state.selectedTabProfile || 'ALL',
+      resultFilterProfile: state.resultFilterProfile || 'ALL',
+      parts: Array.isArray(state.parts) ? state.parts : [],
+      stock: Array.isArray(state.stock) ? state.stock : [],
+      method: state.method || 'cnc',
+      kerf: Number(state.kerf) || 0,
+      clamp: Number(state.clamp) || 0,
+      headTrim: Number(state.headTrim) || 0,
+      commonLine: Boolean(state.commonLine),
+      commonKerf: Number(state.commonKerf) || 0.2,
+      interlock: Boolean(state.interlock),
+      gap: Number(state.gap) || 0,
+      cadViewMode: state.cadViewMode || 'front',
+      cadZoomPct: Number(state.cadZoomPct) || 100
+    };
+    sessionStorage.setItem(TAB_DRAFT_SESSION_KEY, JSON.stringify(payload));
+  } catch (e) {
+    // ignore quota errors
+  }
+}
+
+function loadTabSessionDraft() {
+  if (typeof sessionStorage === 'undefined') return null;
+  try {
+    const raw = sessionStorage.getItem(TAB_DRAFT_SESSION_KEY);
+    if (!raw) return null;
+    const obj = JSON.parse(raw);
+    return (obj && typeof obj === 'object') ? obj : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function clearTabSessionDraft() {
+  if (typeof sessionStorage === 'undefined') return;
+  try {
+    sessionStorage.removeItem(TAB_DRAFT_SESSION_KEY);
+  } catch (e) {}
+}
+
 if (typeof window !== 'undefined') {
   window.state = state;
   window.COLORS = COLORS;
@@ -233,4 +284,7 @@ if (typeof window !== 'undefined') {
   window.extractMatFromProfile = extractMatFromProfile;
   window.toAscii = toAscii;
   window.escapeHtml = escapeHtml;
+  window.saveTabSessionDraft = saveTabSessionDraft;
+  window.loadTabSessionDraft = loadTabSessionDraft;
+  window.clearTabSessionDraft = clearTabSessionDraft;
 }
