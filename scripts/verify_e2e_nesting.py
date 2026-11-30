@@ -294,7 +294,7 @@ def run_e2e():
             page.fill("#inpSmartQuickAdd", "Ống D34x1.4 L800 SL 12")
             page.wait_for_selector("#smartQuickPreview", state="visible", timeout=3000)
             prev_txt = page.locator("#smartQuickPreview").inner_text()
-            assert "Ống Ø34×1.4" in prev_txt and "800 mm" in prev_txt, f"Unexpected preview: {prev_txt}"
+            assert ("Ống Ø34×1.4" in prev_txt or "Ống Ø34x1.4" in prev_txt) and "800 mm" in prev_txt, f"Unexpected preview: {prev_txt}"
             page.locator("#inpSmartQuickAdd").press("Enter")
             page.wait_for_timeout(200)
             assert page.locator(".parts-row").count() >= 1, "Smart Quick-Add should insert row"

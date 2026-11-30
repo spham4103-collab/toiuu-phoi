@@ -1,5 +1,7 @@
-const assert = require('assert');
-const Smart = require('../js/index/smart-input.js');
+import assert from 'node:assert';
+import '../js/index/smart-input.js';
+
+const Smart = globalThis.SmartCutInput;
 
 function main() {
   // 1. "Hộp 20x20x1 L1000 SL 10"

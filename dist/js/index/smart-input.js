@@ -3,16 +3,17 @@
  * Hỗ trợ phân tích nhanh 1 dòng hoặc nhiều dòng chi tiết cắt thép hình / ống tròn.
  */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) {
-    module.exports = factory();
-  } else {
-    const api = factory();
+  const api = factory();
+  if (typeof module === 'object' && module && module.exports) {
+    module.exports = api;
+  }
+  if (root) {
     root.SmartCutInput = api;
     root.parseSmartCutLine = api.parseSmartCutLine;
     root.parseSmartCutBatch = api.parseSmartCutBatch;
     root.normalizeProfileInfo = api.normalizeProfileInfo;
   }
-}(typeof self !== 'undefined' ? self : this, function () {
+}(typeof globalThis !== 'undefined' ? globalThis : (typeof self !== 'undefined' ? self : this), function () {
   function fmtNumClean(numStr) {
     const v = parseFloat(String(numStr).replace(',', '.'));
     if (!Number.isFinite(v)) return String(numStr);
@@ -46,8 +47,9 @@
     }
 
     // 2. Ống tròn: Ống D34x1.4, D19x1.2, Phi 27x1.4, Ø48x2, O42x1.8
-    const mRound = str.match(/(?:^|\s)(?:Ống|Ong|Phi|Ø|O|D)\s*(\d{2,3})(?:\s*(?:x|X|\*|×)\s*(\d+(?:[.,]\d+)?))?(?=\s|$|mm|L\b|SL\b|x\d|\*\d)/i)
-      || str.match(/(?:Ống|Ong|Phi|Ø)\s*(\d{2,3})(?:\s*(?:x|X|\*|×)\s*(\d+(?:[.,]\d+)?))?/i);
+    const mRound = str.match(/(?:^|\s)(?:(?:Ống|Ong)\s*(?:Phi|Ø|O|D)?\s*|(?:Phi|Ø|O|D)\s*)(\d{2,3})(?:\s*(?:x|X|\*|×)\s*(\d+(?:[.,]\d+)?))?(?=\s|$|mm|L\b|SL\b|x\d|\*\d)/i)
+      || str.match(/(?:Ống|Ong)\s*(?:Phi|Ø|O|D)?\s*(\d{2,3})(?:\s*(?:x|X|\*|×)\s*(\d+(?:[.,]\d+)?))?/i)
+      || str.match(/(?:Phi|Ø)\s*(\d{2,3})(?:\s*(?:x|X|\*|×)\s*(\d+(?:[.,]\d+)?))?/i);
     if (mRound) {
       const d = parseInt(mRound[1], 10);
       const t = mRound[2] ? parseFloat(mRound[2].replace(',', '.')) : null;
