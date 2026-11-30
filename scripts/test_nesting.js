@@ -28,22 +28,6 @@ function loadEngineFromSource(codeStr) {
   return sb.RC;
 }
 
-function loadSupabaseHelpers() {
-  const code = fs.readFileSync(path.join(ROOT_DIR, 'js', 'supabaseClient.js'), 'utf8');
-  const sb = {
-    window: null, globalThis: null, console,
-    localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
-    fetch: () => Promise.reject(new Error('offline test')),
-    URL, URLSearchParams, Blob: class {}, File: class {},
-    setTimeout, clearTimeout, Date, Math, JSON, encodeURIComponent, decodeURIComponent
-  };
-  sb.window = sb;
-  sb.globalThis = sb;
-  sb.window.addEventListener = () => {};
-  vm.runInNewContext(code, sb);
-  return sb.window.SupabaseDB;
-}
-
 function getNewEngineSource() {
   return fs.readFileSync(path.join(ROOT_DIR, 'toi-uu-engine.js'), 'utf8');
 }
@@ -85,7 +69,7 @@ function summarizeResult(res) {
   };
 }
 
-function assertIntegrity(RC, SupabaseDB, payload, res, scenarioName) {
+function assertIntegrity(RC, payload, res, scenarioName) {
   // 1. Bảo toàn số lượng & nhãn chi tiết 100% (bao gồm cả Mirror / tên riêng)
   const expectedCounts = {};
   (payload.parts || []).forEach(p => {
@@ -117,15 +101,13 @@ function assertIntegrity(RC, SupabaseDB, payload, res, scenarioName) {
     assert(Math.abs(b.waste - expectedWaste) < 0.05, `[${scenarioName}] Bar #${idx + 1} math mismatch: ${b.waste} vs ${expectedWaste}`);
   });
 
-  // 3. Kiểm tra patterns, layoutBar và pattern_hash cho /cnc
+  // 3. Kiểm tra patterns và layoutBar
   let patternBarSum = 0;
   res.patterns.forEach((p, idx) => {
     patternBarSum += p.count;
     const L = RC.layoutBar(p, res.kerf, res.gap, extractMatFromProfile(p.profile));
     assert.strictEqual(L.pieces.length, p.cuts.length, `[${scenarioName}] layoutBar pieces count mismatch at pattern ${idx}`);
     assert(L.end <= p.usableLength + 0.05, `[${scenarioName}] layoutBar end ${L.end} exceeds usable ${p.usableLength}`);
-    const hash = SupabaseDB.computePatternHash(p);
-    assert(typeof hash === 'string' && hash.startsWith('ph_'), `[${scenarioName}] Invalid pattern_hash: ${hash}`);
   });
   assert.strictEqual(patternBarSum, res.bars.length, `[${scenarioName}] patterns count sum != bars.length`);
 
@@ -195,7 +177,6 @@ function testFusionHelperIntegration(payload) {
 async function runAllTests() {
   const oldRC = loadEngineFromSource(getOldEngineSource());
   const newRC = loadEngineFromSource(getNewEngineSource());
-  const SupabaseDB = loadSupabaseHelpers();
 
   const scenarios = [
     {
@@ -324,7 +305,7 @@ async function runAllTests() {
   for (const sc of scenarios) {
     const oldRes = oldRC.solve(JSON.parse(JSON.stringify(sc.payload)));
     const newRes = newRC.solve(JSON.parse(JSON.stringify(sc.payload)));
-    assertIntegrity(newRC, SupabaseDB, sc.payload, newRes, sc.name);
+    assertIntegrity(newRC, sc.payload, newRes, sc.name);
 
     const oldS = summarizeResult(oldRes);
     const newS = summarizeResult(newRes);

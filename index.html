@@ -11,683 +11,509 @@
       } else if (p.endsWith('.html')) {
         history.replaceState(null, '', p.slice(0, -5) + location.search + location.hash);
       }
-      if (location.search && /[?&]project=/.test(location.search)) {
-        location.replace('/projects' + location.search + location.hash);
-      }
     }
   </script>
-  <title>Quản Lý Kho Vật Tư — Cơ Khí An Bình</title>
-  <meta name="description" content="Hệ thống Quản lý Kho Vật tư (WMS), Chứng từ Nhập–Xuất–Tồn & Đề nghị Vật tư Dự án — Cơ Khí An Bình.">
-  <link rel="manifest" href="/manifest.json">
+  <title>Tối Ưu Xếp Phôi Thép Hình — xepphoi.cloud</title>
+  <meta name="description" content="Công cụ tối ưu xếp phôi cắt thép hình 1D (thép hộp, ống tròn, thép V/U) ngay trên trình duyệt. Nhận trực tiếp từ Fusion 360 hoặc nhập từ Excel, không cần đăng nhập.">
+  <link rel="manifest" href="manifest.json">
   <meta name="theme-color" content="#0F766E">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="/js/supabaseClient.js"></script>
-  <script src="/js/shared-ui.js"></script>
-  <script src="/js/qr-scanner.js"></script>
-  <link rel="stylesheet" href="/css/shared.css">
-  <style>
-    :root {
-      --bg: #FFFFFF; --tint: #F0FDFA; --ink: #134E4A; --mut: #475569; --edge: #D5E9E5;
-      --p: #0F766E; --p-h: #0D635D; --p3: #CCFBF1; --cta: #C2410C; --cta-h: #9A3412;
-      --dark: #0B3B38; --font: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-      --r: 14px; --gut: 28px; --sh: 0 10px 25px -5px rgba(15, 118, 110, 0.08);
-    }
-    * { box-sizing: border-box; }
-    body { margin: 0; background: #F8FAFC; color: #1E293B; font: 400 15px/1.55 var(--font); min-height: 100vh; }
-    a { color: var(--p); text-decoration: none; }
-    h1, h2, h3 { margin: 0; line-height: 1.25; font-weight: 800; color: var(--dark); }
-    .wrap { max-width: 1320px; margin: 0 auto; padding: 0 var(--gut); width: 100%; }
-
-    .top { position: sticky; top: 0; z-index: 1000; background: rgba(255,255,255,0.98); backdrop-filter: blur(8px); border-bottom: 1.5px solid var(--edge); box-shadow: 0 2px 10px rgba(0,0,0,0.03); }
-    .top .wrap { display: flex; align-items: center; justify-content: space-between; min-height: 58px; padding-top: 8px; padding-bottom: 8px; flex-wrap: wrap; gap: 10px 16px; }
-    .brand { display: flex; align-items: center; gap: 10px; color: var(--dark); flex-shrink: 0; white-space: nowrap; }
-    .brand-logo-img { height: 40px; max-width: 130px; object-fit: contain; border-radius: 4px; }
-    .brand-divider { width: 1.5px; height: 26px; background: var(--edge); }
-    .brand-text-col { display: flex; flex-direction: column; justify-content: center; }
-    .brand-main-title { font-weight: 800; font-size: 15.5px; color: var(--dark); line-height: 1.15; }
-    .brand-sub-title { font-weight: 600; color: var(--p); font-size: 11.5px; line-height: 1.15; margin-top: 2px; }
-    .top-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
-
-    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 38px; padding: 7px 15px; border-radius: 999px; border: 1px solid transparent; font: 700 13px/1.2 var(--font); cursor: pointer; white-space: nowrap; transition: all 0.15s ease; }
-    .btn-p { background: var(--p); color: #fff; }
-    .btn-p:hover { background: var(--p-h); }
-    .btn-cta { background: var(--cta); color: #fff; }
-    .btn-cta:hover { background: var(--cta-h); }
-    .btn-soft { background: #fff; color: var(--ink); border: 1.5px solid #CBD5E1; }
-    .btn-soft:hover { border-color: var(--p); color: var(--p); background: var(--tint); }
-    .btn-danger { background: #FEF2F2; color: #B91C1C; border: 1px solid #FECACA; }
-    .btn-sm { min-height: 32px; padding: 5px 12px; font-size: 12.5px; }
-
-    .kpi-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin: 16px 0; }
-    .kpi-card { background: #fff; border: 1.5px solid #E2E8F0; border-radius: var(--r); padding: 14px 16px; display: flex; align-items: center; gap: 13px; box-shadow: 0 2px 6px rgba(0,0,0,0.02); }
-    .kpi-icon { width: 44px; height: 44px; border-radius: 12px; display: flex; align-items: center; justify-content: center; font-size: 20px; flex-shrink: 0; }
-    .kpi-val { font-size: 22px; font-weight: 800; line-height: 1.15; color: #0F172A; }
-    .kpi-label { font-size: 12px; font-weight: 700; color: var(--mut); margin-top: 2px; }
-
-    .quick-actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0 18px; }
-    .dash-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 18px; }
-    .card { background: #fff; border: 1px solid #E2E8F0; border-radius: var(--r); padding: 18px; box-shadow: var(--sh); margin-bottom: 18px; }
-    .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
-
-    input[type=text], input[type=password] { width: 100%; min-height: 38px; padding: 7px 11px; border-radius: 9px; border: 1.5px solid #CBD5E1; font: 500 14px var(--font); color: #0F172A; background: #fff; }
-    input:focus { outline: none; border-color: var(--p); box-shadow: 0 0 0 3px var(--p3); }
-
-    .table-responsive { width: 100%; overflow-x: auto; border: 1px solid #E2E8F0; border-radius: 10px; }
-    .wms-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    .wms-table th { background: #E2E8F0; color: #0F172A; font-weight: 800; text-align: left; padding: 9px 11px; border-bottom: 2px solid #94A3B8; white-space: nowrap; }
-    .wms-table td { padding: 8px 11px; border-bottom: 1px solid #F1F5F9; vertical-align: middle; }
-    .wms-table th.r, .wms-table td.r { text-align: right; }
-
-    .inv-modal-backdrop { position: fixed; inset: 0; background: rgba(15,23,42,0.56); z-index: 2000; display: none; align-items: center; justify-content: center; padding: 14px; }
-    .inv-modal-backdrop.open { display: flex; }
-    .inv-modal { background: #fff; border-radius: 16px; border: 1px solid #CBD5E1; width: min(520px, 100%); max-height: 90vh; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 25px 50px -12px rgba(0,0,0,0.28); }
-    .inv-modal-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; border-bottom: 1px solid #E2E8F0; background: #F8FAFC; }
-    .inv-modal-body { padding: 16px 18px; overflow-y: auto; }
-    .inv-modal-foot { padding: 12px 18px; border-top: 1px solid #E2E8F0; background: #F8FAFC; display: flex; justify-content: flex-end; gap: 8px; }
-
-    #toast { position: fixed; bottom: 24px; right: 24px; background: var(--dark); color: #fff; padding: 12px 20px; border-radius: 12px; font-weight: 600; font-size: 14px; z-index: 3000; opacity: 0; transform: translateY(12px); transition: all 0.25s ease; pointer-events: none; }
-    #toast.show { opacity: 1; transform: translateY(0); }
-
-    @media (max-width: 768px) {
-      :root { --gut: 12px; }
-      .brand-sub-title { display: none; }
-      .dash-grid { grid-template-columns: 1fr; }
-      .kpi-cards { grid-template-columns: repeat(2, 1fr); gap: 8px; }
-    }
-  </style>
+  <script src="toi-uu-engine.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="js/workshopExport.js"></script>
+  <link rel="stylesheet" href="css/index.css">
+  <link rel="stylesheet" href="css/print-a4.css" media="print">
 </head>
 <body>
-  <header class="top">
+
+  <header class="top no-print">
     <div class="wrap">
-      <a class="brand" href="/" title="Tổng quan Hệ thống Quản lý Kho Vật tư">
-        <img src="/logo_an_binh.jpg" onerror="this.src='logo_an_binh.jpg';" alt="Logo An Bình" class="brand-logo-img">
+      <a class="brand" href="/" title="xepphoi.cloud — Tối Ưu Xếp Phôi Thép Hình 1D">
+        <img src="logo_an_binh.jpg" alt="Logo An Bình" class="brand-logo-img">
         <div class="brand-divider"></div>
         <div class="brand-text-col">
-          <div class="brand-main-title">QUẢN LÝ KHO VẬT TƯ</div>
-          <div class="brand-sub-title">Cơ Khí An Bình · Hệ thống WMS</div>
+          <div class="brand-main-title">TỐI ƯU XẾP PHÔI THÉP HÌNH</div>
+          <div class="brand-sub-title">xepphoi.cloud · Xếp phôi 1D · Fusion 360 &amp; Excel</div>
         </div>
       </a>
       <div class="top-actions">
-        <div id="networkStatusBadge" style="display:inline-flex; align-items:center; gap:5px; font-size:11.5px; font-weight:700; padding:3px 9px; border-radius:12px; background:#DCFCE7; color:#15803D; border:1px solid #BBF7D0;">
-          <span style="width:7px; height:7px; border-radius:50%; background:#10B981; display:inline-block;"></span>
-          <span>Trực tuyến</span>
+        <div id="networkStatusBadge" style="display:inline-flex; align-items:center; gap:5px; font-size:11.5px; font-weight:700; padding:3px 9px; border-radius:12px; background:#DCFCE7; color:#15803D; border:1px solid #BBF7D0; white-space:nowrap; flex-shrink:0;" title="Hoạt động trực tiếp trên trình duyệt, không cần đăng nhập">
+          <span style="width:7px; height:7px; border-radius:50%; background:#10B981; display:inline-block; flex-shrink:0;" id="networkDot"></span>
+          <span id="networkStatusText">Sẵn sàng</span>
         </div>
-        <div id="userBadgePill" style="display:inline-flex; align-items:center; gap:5px; font-size:12px; font-weight:700; padding:4px 10px; border-radius:999px; background:#F0FDFA; color:#0F766E; border:1.5px solid #99F6E4;">
-          <span id="userIcon">🏠</span>
-          <span id="userNameDisp">Chưa đăng nhập</span>
+
+        <button class="btn btn-p btn-sm" id="btnOpenExcel" type="button" title="Nhập danh sách phôi từ file Excel (.xlsx, .xls, .csv)">
+          <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="16" y2="17"/></svg>
+          Nhập Excel
+        </button>
+
+        <div class="dropdown" id="dropdownImport">
+          <button class="btn btn-soft btn-sm" id="btnDropdownImportToggle" type="button" title="Nhập dữ liệu từ Excel, dán bảng tính, file Fusion JSON hoặc file .IGS">
+            <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            Nguồn khác ▾
+          </button>
+          <div class="dropdown-menu" id="menuImport">
+            <div class="dropdown-item" id="btnMenuExcel">
+              <svg viewBox="0 0 24 24" fill="none"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+              <span>File Excel (.xlsx, .xls, .csv)</span>
+            </div>
+            <div class="dropdown-item" id="btnOpenPaste">
+              <svg viewBox="0 0 24 24" fill="none"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              <span>Dán nhanh từ Excel / Bảng tính</span>
+            </div>
+            <div class="dropdown-item" id="btnLoadFusion">
+              <svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>
+              <span>File Fusion 360 (danh_sach_xep_phoi.json)</span>
+            </div>
+            <div class="dropdown-item" id="btnOpenIgs">
+              <svg viewBox="0 0 24 24" fill="none"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              <span>File 3D .IGS (Cắt laser ống)</span>
+            </div>
+          </div>
         </div>
-        <button class="btn btn-danger btn-sm" id="btnLogout">🚪 Đăng xuất</button>
+
+        <div class="dropdown" id="dropdownSamples">
+          <button class="btn btn-soft btn-sm" id="btnDropdownSamplesToggle" type="button" title="Xem các bản vẽ mẫu có sẵn">
+            <svg viewBox="0 0 24 24"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+            Mẫu thử ▾
+          </button>
+          <div class="dropdown-menu" id="menuSamples">
+            <div class="dropdown-item" id="btnPresetMulti">
+              <span>🏗️ Mẫu khung đa loại hộp</span>
+            </div>
+            <div class="dropdown-item" id="btnPresetUser">
+              <span>📷 Mẫu 18 chi tiết hộp 30x30</span>
+            </div>
+          </div>
+        </div>
+
+        <button class="btn btn-soft btn-sm" id="btnReset" title="Xóa trắng để nhập bản vẽ mới">
+          <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg> Làm mới
+        </button>
       </div>
     </div>
-
-    <nav class="subnav-bar" aria-label="Điều hướng hệ thống WMS">
-      <div class="subnav-inner">
-        <a href="/" class="subnav-link active">🏠 Tổng quan</a>
-        <a href="/inventory" class="subnav-link">📦 Kho vật tư</a>
-        <a href="/vouchers" class="subnav-link">🧾 Phiếu kho</a>
-        <a href="/purchasing" class="subnav-link">🛒 Mua hàng</a>
-        <a href="/delivery" class="subnav-link">🚚 Giao hàng</a>
-        <a href="/projects" class="subnav-link">📁 Dự án</a>
-        <a href="/reports" class="subnav-link reports-nav-link" id="navLinkReports" style="display:none;">📊 Báo cáo</a>
-        <a href="/admin" class="subnav-link subnav-admin" id="navLinkAdmin" style="display:none;">🛡️ Quản trị</a>
-      </div>
-    </nav>
   </header>
 
-  <div id="loginGateWrap" style="display:none; padding:40px 14px;">
-    <div style="max-width:420px; margin:0 auto; background:#fff; border-radius:18px; border:1.5px solid #CBD5E1; box-shadow:0 20px 40px -10px rgba(0,0,0,0.14); padding:28px 24px;">
-      <div style="text-align:center; margin-bottom:16px;">
-        <div style="font-size:36px;">📦</div>
-        <h2 style="font-size:20px; margin:6px 0 4px;">HỆ THỐNG QUẢN LÝ KHO VẬT TƯ</h2>
-        <p style="font-size:13px; color:var(--mut); margin:0;">Cơ Khí An Bình · Đăng nhập để tiếp tục</p>
+  <main class="wrap">
+    <!-- Thông tin bản vẽ hiện tại (dùng cho In A4 & Xuất Excel, không lưu CSDL) -->
+    <div class="drawing-meta-bar no-print">
+      <div class="drawing-meta-inputs">
+        <label for="inpDrawingName" style="font-size:12.5px; font-weight:700; color:var(--dark); white-space:nowrap;">Bản vẽ / Đơn hàng:</label>
+        <input type="text" id="inpDrawingName" placeholder="Nhập tên bản vẽ (tuỳ chọn)..." style="flex:1 1 220px; min-width:170px;">
+        <input type="text" id="inpDrawingNote" placeholder="Khách hàng / Ghi chú in phiếu..." style="flex:1 1 200px; min-width:150px;">
+        <span id="badgeDrawingSource" style="display:none; font-size:11.5px; font-weight:700; padding:3px 9px; border-radius:999px; background:#CCFBF1; color:#0F766E; border:1px solid #99F6E4;"></span>
       </div>
-      <div id="loginErr" style="display:none; background:#FEF2F2; border:1px solid #FECACA; color:#B91C1C; padding:8px 12px; border-radius:8px; font-size:12.5px; font-weight:700; margin-bottom:12px;"></div>
-      <div style="margin-bottom:12px;">
-        <label style="font-size:12px; font-weight:700; display:block; margin-bottom:4px;">Tên đăng nhập *</label>
-        <input type="text" id="inpLoginUser" placeholder="Nhập tài khoản (admin, warehouse, kt1...)">
+      <div style="font-size:12px; color:var(--mut); white-space:nowrap;">
+        💡 Kéo thả <b>.xlsx, .csv, .json, .igs</b> trực tiếp vào trang
       </div>
-      <div style="margin-bottom:16px;">
-        <label style="font-size:12px; font-weight:700; display:block; margin-bottom:4px;">Mật khẩu *</label>
-        <input type="password" id="inpLoginPass" placeholder="Nhập mật khẩu...">
-      </div>
-      <button type="button" id="btnSubmitLogin" class="btn btn-p" style="width:100%; min-height:42px; font-size:14.5px; border-radius:10px;">🚀 ĐĂNG NHẬP</button>
     </div>
-  </div>
 
-  <main class="wrap" id="mainContent" style="display:none; padding-top:18px; padding-bottom:50px;">
-    <!-- GIAO DIỆN QUẢN LÝ / KHO / KỸ SƯ / KẾ TOÁN -->
-    <div id="managerDashboard" style="display:none;">
-      <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
+    <!-- Hero / Features -->
+    <div class="hero no-print">
+      <div class="hero-top">
         <div>
-          <h1>Tổng Quan Kho Vật Tư (WMS)</h1>
-          <p style="color:var(--mut); font-size:13.5px; margin:4px 0 0;">Theo dõi tồn kho 5 nhóm vật tư, chứng từ Nhập–Xuất, dự án và cảnh báo đặt hàng.</p>
+          <h1>Tối Ưu Xếp Phôi Thép Hình &amp; Cắt Ống 1D</h1>
+          <p class="hero-desc">
+            Tính toán sơ đồ cắt tối ưu ngay trên trình duyệt — không cần đăng nhập hay lưu trữ. Nhận dữ liệu tự động từ Fusion 360, nhập file Excel hoặc nhập tay, xếp riêng từng quy cách và ghép ke 45° giảm hao hụt tối đa.
+          </p>
+        </div>
+        <div>
+          <button class="btn btn-cta btn-lg" id="btnOptimizeHero">
+            <svg viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+            TÍNH TOÁN XẾP PHÔI
+          </button>
         </div>
       </div>
+    </div>
 
-      <div class="kpi-cards">
-        <div class="kpi-card">
-          <div class="kpi-icon" style="background:#ECFDF5; color:#059669;">📦</div>
-          <div>
-            <div class="kpi-val" id="kpiActiveSkuCount">0</div>
-            <div class="kpi-label">Mã vật tư đang sử dụng</div>
-          </div>
+    <!-- Main Form Grid -->
+    <div class="grid-input no-print">
+      <!-- Left: Parts to cut organized per Profile -->
+      <section class="card" aria-label="Chi tiết cần cắt">
+        <div class="card-title">
+          <h2>Chi tiết cần cắt (Xếp riêng theo quy cách)</h2>
+          <span style="font-size:13px;color:var(--mut);" id="lblPartCount">0 chi tiết</span>
         </div>
-        <div class="kpi-card" style="border-color:#FECACA; background:linear-gradient(135deg,#FEF2F2,#FFF);">
-          <div class="kpi-icon" style="background:#FEE2E2; color:#B91C1C;">⚠️</div>
-          <div>
-            <div class="kpi-val" id="kpiLowStockCount">0</div>
-            <div class="kpi-label">Vật tư sắp hết / Hết hàng</div>
-          </div>
-        </div>
-        <div class="kpi-card" style="border-color:#FDE68A; background:linear-gradient(135deg,#FFFBEB,#FFF);">
-          <div class="kpi-icon" style="background:#FEF3C7; color:#B45309;">⏳</div>
-          <div>
-            <div class="kpi-val" id="kpiPendingVouchers">0</div>
-            <div class="kpi-label">Phiếu kho chờ duyệt</div>
-          </div>
-        </div>
-        <div class="kpi-card">
-          <div class="kpi-icon" style="background:#E0F2FE; color:#0369A1;">📁</div>
-          <div>
-            <div class="kpi-val" id="kpiActiveProjects">0</div>
-            <div class="kpi-label">Dự án đang triển khai</div>
-          </div>
-        </div>
-        <a href="/purchasing" class="kpi-card" style="text-decoration:none; border-color:#FDE68A;">
-          <div class="kpi-icon" style="background:#FEF3C7; color:#B45309;">📨</div>
-          <div>
-            <div class="kpi-val" id="kpiPendingPr">0</div>
-            <div class="kpi-label">PR chờ duyệt</div>
-          </div>
-        </a>
-        <a href="/purchasing?tab=po" class="kpi-card" style="text-decoration:none; border-color:#BAE6FD;">
-          <div class="kpi-icon" style="background:#E0F2FE; color:#0369A1;">🛒</div>
-          <div>
-            <div class="kpi-val" id="kpiOpenOverduePo">0 / 0</div>
-            <div class="kpi-label">PO đang chờ / trễ hẹn</div>
-          </div>
-        </a>
-        <a href="/delivery" class="kpi-card" style="text-decoration:none; border-color:#A7F3D0;">
-          <div class="kpi-icon" style="background:#ECFDF5; color:#059669;">🚚</div>
-          <div>
-            <div class="kpi-val" id="kpiFgReadyDebt">0 / 0</div>
-            <div class="kpi-label">Thành phẩm sẵn sàng / còn nợ giao</div>
-          </div>
-        </a>
-      </div>
+        <p class="card-subtitle">
+          Chọn loại hộp/ống để nhập từng chi tiết hoặc nạp nhanh từ Excel / Fusion 360.
+        </p>
 
-      <div class="quick-actions">
-        <a href="/vouchers" class="btn btn-p non-sales-action">➕ Lập Phiếu Nhập/Xuất</a>
-        <button type="button" class="btn btn-p" id="btnHomeScanQr" style="background:#0369A1;">📷 Quét QR Tra Kho</button>
-        <a href="/projects" class="btn btn-cta">📁 Tạo Dự Án / Đề Nghị VT</a>
-        <a href="/inventory?action=stocktake" class="btn btn-soft non-sales-action">📋 Tạo Phiên Kiểm Kê</a>
-        <a href="/reports" class="btn btn-soft reports-nav-link" id="btnHomeReports" style="display:none;">📊 Xem Báo Cáo NXT</a>
-      </div>
-
-      <section class="card" id="emergencyAlertCard" style="display:none; border-color:#F59E0B; background:linear-gradient(135deg,#FFFBEB,#FFFFFF);">
-        <div class="card-head">
-          <h2 id="emergencyAlertTitle" style="color:#92400E;">⚡ Có 0 phiếu xuất khẩn cấp cần hoàn thiện chứng từ trước 17h hôm nay</h2>
-          <a href="/vouchers" class="btn btn-soft btn-sm">Mở Phiếu kho ↗</a>
+        <!-- Box Profile Memory Library Section (In-session) -->
+        <div class="memory-library-box">
+          <div class="memory-header-row">
+            <b>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg>
+              Quy cách thép hình phổ biến:
+            </b>
+            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+              <input type="text" id="inpCustomProfile" placeholder="Thêm quy cách (vd: Hộp 25x25x1.4...)" style="max-width:240px;min-height:32px;padding:3px 10px;font-size:12.5px;">
+              <button class="btn btn-p btn-sm" id="btnAddCustomProfile" type="button">+ Thêm quy cách</button>
+            </div>
+          </div>
+          <div class="memory-chips-wrap" id="memoryChipsWrap"></div>
         </div>
-        <div class="table-responsive">
-          <table class="wms-table">
-            <thead><tr><th>Mã phiếu</th><th>Dự án / Bộ phận</th><th>Lập bởi</th><th>Ngày lập</th><th>Thao tác</th></tr></thead>
-            <tbody id="emergencyAlertBody"></tbody>
-          </table>
+
+        <!-- Filter Profile Tabs Bar -->
+        <div class="profile-tabs-bar" id="profileTabsBar"></div>
+
+        <!-- Active Box Banner & Mini KPI -->
+        <div id="activeProfileBannerWrap"></div>
+
+        <!-- Sticky Action Row for Parts Entry -->
+        <div class="xp-sticky-entry" id="indexPartsStickyEntry" style="padding:8px 0 10px; margin-bottom:0;">
+          <div class="action-row" style="margin-top:0;">
+            <button class="btn btn-p btn-sm" id="btnAddPart">
+              <svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              Thêm chi tiết
+            </button>
+            <button class="btn btn-soft btn-sm" id="btnQuickExcel">📊 Nhập Excel</button>
+            <button class="btn btn-soft btn-sm" id="btnQuickPaste">📋 Dán từ Excel</button>
+            <button class="btn btn-soft btn-sm xp-sticky-collapsible" id="btnQuickIgs">Nhập .IGS</button>
+            <button class="btn btn-soft btn-sm xp-sticky-collapsible" id="btnRemoveCurrentProfile" style="color:var(--bad);" title="Xóa loại hộp này khỏi bản vẽ">
+              Xóa loại hộp này
+            </button>
+            <button class="btn btn-soft btn-sm xp-sticky-collapsible" style="color:var(--bad);margin-left:auto;" id="btnClearAll">Xóa hết</button>
+            <button type="button" class="btn btn-soft btn-sm xp-sticky-mobile-toggle" data-sticky-toggle>Mở rộng ô nhập ▾</button>
+          </div>
+        </div>
+
+        <!-- Parts Table Responsive Wrapper -->
+        <div class="table-responsive parts-table-wrap xp-sticky-table-wrap">
+          <div class="parts-header xp-sticky-header-row">
+            <span></span>
+            <span>Tên / Vị trí chi tiết</span>
+            <span class="r">Dài (mm)</span>
+            <span class="r">SL</span>
+            <span style="text-align:center;">Đầu cắt</span>
+            <span class="r" title="Bề rộng cạnh bị vát mòi 45° (mm)">Mặt vát (mm)</span>
+            <span></span>
+          </div>
+
+          <div id="partsList"></div>
         </div>
       </section>
 
-      <section class="card" id="readyMaterialSectionManager" style="border-color:#86EFAC; background:linear-gradient(135deg,#F0FDF4,#FFFFFF);">
-        <div class="card-head">
-          <h2>🟢 Phôi Đã Về Kho — Sẵn Sàng Lĩnh</h2>
-          <a href="/projects" class="btn btn-soft btn-sm">Xem tất cả dự án ↗</a>
-        </div>
-        <div class="table-responsive">
-          <table class="wms-table">
-            <thead><tr><th>Đơn hàng / Dự án</th><th>Vật tư / Quy cách</th><th class="r">SL đã giữ</th><th>Vị trí kệ</th><th>Trạng thái Zalo</th><th>Thao tác</th></tr></thead>
-            <tbody id="readyMatManagerBody"></tbody>
-          </table>
-        </div>
-      </section>
-
-      <div class="dash-grid">
-        <section class="card">
-          <div class="card-head">
-            <h2>🧾 Phiếu Kho Gần Đây / Chờ Duyệt</h2>
-            <a href="/vouchers" class="btn btn-soft btn-sm">Xem tất cả ↗</a>
+      <!-- Right: Stock Bars & Cutting Settings -->
+      <div>
+        <section class="card" aria-label="Cây nguyên và phôi dư">
+          <div class="card-title">
+            <h2 id="stockCardTitle">Cây nguyên &amp; Phôi cắt</h2>
           </div>
-          <div class="table-responsive">
-            <table class="wms-table">
-              <thead><tr><th>Mã phiếu</th><th>Loại</th><th>Trạng thái</th><th>Ngữ cảnh</th></tr></thead>
-              <tbody id="homeVouchersBody"></tbody>
-            </table>
+          <p class="card-subtitle" id="stockCardSub">
+            Nhập chiều dài cây nguyên (mặc định 6.000 mm, bỏ trống SL = không giới hạn) hoặc thêm đoạn phôi dư sẵn có để ưu tiên vét trước.
+          </p>
+
+          <div class="table-responsive stock-table-wrap">
+            <div class="stock-header">
+              <span>Tên cây / Phôi</span>
+              <span class="r">Dài (mm)</span>
+              <span class="r">Số cây</span>
+              <span></span>
+            </div>
+
+            <div id="stockList"></div>
+          </div>
+
+          <div style="margin-top: 12px; display:flex; gap:8px; flex-wrap:wrap;">
+            <button class="btn btn-soft btn-sm" id="btnAddStock">
+              <svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              Thêm cây nguyên / phôi dư
+            </button>
           </div>
         </section>
 
-        <section class="card">
-          <div class="card-head">
-            <h2>🛒 Vật Tư Sắp Hết / Cần Đặt Hàng</h2>
-            <a href="/inventory#reorder" class="btn btn-soft btn-sm">Đặt hàng ↗</a>
+        <!-- Cut Settings Card -->
+        <section class="card" aria-label="Cách cắt">
+          <div class="card-title">
+            <h2>Cách cắt &amp; Máy cắt</h2>
           </div>
-          <div class="table-responsive">
-            <table class="wms-table">
-              <thead><tr><th>Vật tư / Quy cách</th><th class="r">Tồn</th><th class="r">Định mức</th><th>Kệ</th></tr></thead>
-              <tbody id="homeLowStockBody"></tbody>
-            </table>
+
+          <div class="method-toggle">
+            <button type="button" id="btnMethodSaw">Cắt đá / Cưa đĩa</button>
+            <button type="button" id="btnMethodLaser" class="active">Laser CNC</button>
+          </div>
+
+          <div class="settings-grid">
+            <div>
+              <label class="setting-label" for="inpKerf">Hao mạch cắt (mm)</label>
+              <input type="text" id="inpKerf" class="so" value="0">
+            </div>
+            <div>
+              <label class="setting-label" for="inpClamp">Kẹp đuôi (mm)</label>
+              <input type="text" id="inpClamp" class="so" value="80">
+            </div>
+          </div>
+
+          <label class="checkbox-box">
+            <input type="checkbox" id="chkInterlock" checked>
+            <div class="checkbox-text">
+              <b>Xếp xen kẽ chi tiết cắt ke 45°</b>
+              <small>Hai miếng ke cùng mặt nằm liền nhau, lật 1 miếng thì chung 1 nhát cắt chéo, bớt đúng bề rộng mặt hộp.</small>
+            </div>
+          </label>
+
+          <div style="margin-top: 10px;" id="boxGap">
+            <label class="setting-label" for="inpGap">Hở mối xen kẽ an toàn (mm)</label>
+            <input type="text" id="inpGap" class="so" value="0" placeholder="0">
+          </div>
+
+          <div style="margin-top: 18px;">
+            <button class="btn btn-cta btn-lg" style="width: 100%;" id="btnCalculate">
+              <svg viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+              TÍNH TOÁN XẾP PHÔI
+            </button>
           </div>
         </section>
       </div>
     </div>
 
-    <!-- GIAO DIỆN CÔNG NHÂN / TỔ TRƯỞNG (OPERATOR) -->
-    <div id="operatorDashboard" style="display:none;">
-      <div class="card" style="background:linear-gradient(135deg,#F0FDFA,#FFFFFF); border-color:#5EEAD4;">
-        <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px;">
-          <div>
-            <h2>📷 Tra Cứu Kho Nhanh Ngoài Xưởng</h2>
-            <p style="margin:4px 0 0; color:var(--mut); font-size:13.5px;">Quét tem QR trên kệ / hộp vật tư để xem vị trí và tồn kho thực tế.</p>
-          </div>
-          <button type="button" class="btn btn-p" id="btnOpScanQr" style="background:#0369A1; min-height:44px; font-size:14.5px;">📷 Quét QR Tra Vị Trí Kệ &amp; Tồn Kho</button>
+    <!-- Print Header -->
+    <div class="print-header">
+      <div style="display:flex;align-items:center;justify-content:center;gap:14px;margin-bottom:8px;">
+        <img src="logo_an_binh.jpg" alt="Logo An Bình" style="height: 48px; object-fit: contain;">
+        <div style="text-align:left;">
+          <h1 style="font-size:20px;margin:0;color:#0B3B38;">CƠ KHÍ AN BÌNH — xepphoi.cloud</h1>
+          <div style="font-size:13.5px;font-weight:700;color:#0F766E;">BẢNG TỐI ƯU XẾP PHÔI CẮT THÉP HÌNH 1D</div>
+        </div>
+      </div>
+      <p style="color:#666;font-size:13px;" id="printDate"></p>
+    </div>
+
+    <!-- Results Section -->
+    <div class="results-area" id="resultsSection" style="display: none;">
+      <div class="results-header">
+        <h2>Kết quả tối ưu xếp phôi</h2>
+        <div class="results-actions no-print">
+          <button class="btn btn-soft btn-sm" id="btnCopyZalo">
+            <svg viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+            Chép gửi Zalo
+          </button>
+          <button class="btn btn-soft btn-sm" id="btnPrintPDF">
+            <svg viewBox="0 0 24 24"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+            In Phiếu Cắt A4
+          </button>
+          <button class="btn btn-p btn-sm" id="btnExportCSV">
+            <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            Xuất Excel (.xlsx)
+          </button>
         </div>
       </div>
 
-      <section class="card" id="readyMaterialSectionOp" style="border-color:#86EFAC; background:linear-gradient(135deg,#F0FDF4,#FFFFFF);">
-        <div class="card-head">
-          <h2>🟢 Phôi Đã Về Kho — Sẵn Sàng Lĩnh</h2>
-          <a href="/projects" class="btn btn-soft btn-sm">Xem chi tiết đơn ↗</a>
+      <!-- KPI Summary Cards -->
+      <div class="kpi-cards" id="kpiContainer"></div>
+
+      <!-- Warnings container -->
+      <div id="warningsContainer"></div>
+
+      <!-- Materials Summary Card (Grouped by Profile) -->
+      <section class="card" style="margin-bottom: 22px;">
+        <div class="card-title">
+          <h2>Tổng hợp cây phôi cần dùng theo quy cách</h2>
         </div>
-        <div class="table-responsive">
-          <table class="wms-table">
-            <thead><tr><th>Đơn hàng / Dự án</th><th>Vật tư / Quy cách</th><th class="r">SL đã giữ</th><th>Vị trí kệ</th><th>Thao tác</th></tr></thead>
-            <tbody id="readyMatOpBody"></tbody>
-          </table>
-        </div>
+        <p class="card-subtitle">Số lượng cây nguyên và phôi tận dụng cần chuẩn bị cho bản vẽ.</p>
+        <div id="materialsContainer"></div>
       </section>
 
-      <section class="card">
-        <div class="card-head">
-          <h2>🔍 Tra Cứu Danh Mục Vật Tư (Không hiển thị đơn giá)</h2>
-          <input type="text" id="inpOpSearchInv" placeholder="🔍 Gõ tên vật tư, mã SKU hoặc vị trí kệ..." style="max-width:300px;">
-        </div>
-        <div class="table-responsive">
-          <table class="wms-table">
-            <thead><tr><th>Vật tư / SKU</th><th>Nhóm</th><th class="r">Tồn kho</th><th>ĐVT</th><th>Vị trí kệ</th></tr></thead>
-            <tbody id="opInvTableBody"></tbody>
-          </table>
-        </div>
-      </section>
+      <!-- Filter Cutting Layout by Profile -->
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;flex-wrap:wrap;gap:10px;">
+        <h2>Sơ đồ cắt chi tiết từng cây</h2>
+        <div class="profile-tabs-bar" id="resultFilterTabs" style="margin-bottom:0;border:0;padding-bottom:0;"></div>
+      </div>
 
-      <section class="card">
-        <div class="card-head">
-          <h2>🔧 Dụng Cụ Đang Mượn Chưa Trả</h2>
-          <a href="/vouchers" class="btn btn-soft btn-sm">Xem phiếu ↗</a>
-        </div>
-        <div class="table-responsive">
-          <table class="wms-table">
-            <thead><tr><th>Dụng cụ</th><th>Máy / Người mượn</th><th>Mã phiếu</th><th class="r">SL đang mượn</th></tr></thead>
-            <tbody id="opBorrowedBody"></tbody>
-          </table>
-        </div>
-      </section>
+      <!-- Container for Profile-Grouped Patterns -->
+      <div id="patternsContainer"></div>
     </div>
   </main>
 
-  <div class="inv-modal-backdrop" id="modalHomeQrResult" aria-hidden="true">
-    <div class="inv-modal">
-      <div class="inv-modal-head">
-        <h3 id="homeQrTitle" style="font-size:16px;">📦 Thông Tin Vật Tư Qua QR</h3>
-        <button type="button" class="btn btn-soft btn-sm" id="btnCloseHomeQr">✕ Đóng</button>
+  <!-- Modal Nhập từ File Excel / CSV -->
+  <div class="modal-backdrop" id="modalExcel" style="display: none;">
+    <div class="modal-box modal-box-lg" style="max-width: 780px;">
+      <div class="modal-head">
+        <h3>Nhập danh sách phôi từ Excel (.xlsx, .xls, .csv)</h3>
+        <button class="modal-close" id="btnCloseExcel">&times;</button>
       </div>
-      <div class="inv-modal-body" id="homeQrBody"></div>
-      <div class="inv-modal-foot">
-        <button type="button" class="btn btn-soft btn-sm" id="btnHomeQrAnother">📷 Quét mã khác</button>
-        <button type="button" class="btn btn-p btn-sm" id="btnHomeQrDone">Đóng</button>
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+        <p style="font-size:13px;color:var(--mut);">
+          Hỗ trợ các cột: <b>Quy cách</b>, <b>Tên chi tiết</b>, <b>Chiều dài (mm)</b>, <b>Số lượng</b>, <b>Đầu cắt</b> (Thẳng / Ke 1 / Ke 2), <b>Mặt vát (mm)</b>.
+        </p>
+        <button type="button" class="btn btn-soft btn-sm" id="btnDownloadExcelTemplate">📥 Tải file Excel mẫu</button>
+      </div>
+
+      <div id="excelDropZone" class="dropzone" style="padding: 20px 16px;">
+        <svg style="width: 38px; height: 38px; stroke: var(--p); fill: none; stroke-width: 1.8; margin: 0 auto 6px; display:block;" viewBox="0 0 24 24">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+          <polyline points="14 2 14 8 20 8"/>
+          <polyline points="16 13 12 17 8 13"/>
+          <line x1="12" y1="9" x2="12" y2="17"/>
+        </svg>
+        <div style="font-weight: 700; font-size: 14px; color: var(--dark); margin-bottom: 3px;">
+          Kéo thả file Excel / CSV vào đây hoặc bấm để chọn file
+        </div>
+        <div style="font-size: 12px; color: var(--mut);" id="excelFileLabel">
+          Chấp nhận .xlsx, .xls, .csv
+        </div>
+        <input type="file" id="inpExcelFile" accept=".xlsx,.xls,.csv" style="display: none;">
+      </div>
+
+      <div id="excelPreviewWrap" style="display: none; margin-top: 12px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; font-size:13px; font-weight:700;">
+          <span id="excelPreviewSummary" style="color:var(--p);"></span>
+          <span id="excelPreviewSkipped" style="color:#B45309; font-size:12px;"></span>
+        </div>
+        <div style="max-height: 240px; overflow: auto; border: 1px solid var(--edge); border-radius: 8px; background: #fff;">
+          <table class="excel-preview-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Quy cách</th>
+                <th>Tên chi tiết</th>
+                <th style="text-align:right;">Dài (mm)</th>
+                <th style="text-align:right;">SL</th>
+                <th>Đầu cắt</th>
+                <th style="text-align:right;">Mặt vát</th>
+              </tr>
+            </thead>
+            <tbody id="excelPreviewBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="excelImportModeBar" class="import-mode-bar" style="display: none;">
+        <span style="font-weight:700; color:#92400E;">⚠️ Đang có dữ liệu trên bàn xếp phôi:</span>
+        <label><input type="radio" name="excelImportMode" value="merge" checked> ➕ Gộp thêm vào danh sách</label>
+        <label><input type="radio" name="excelImportMode" value="replace"> 🔄 Thay thế danh sách hiện tại</label>
+      </div>
+
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;flex-wrap:wrap;">
+        <button class="btn btn-soft btn-sm" id="btnCancelExcel">Đóng</button>
+        <button class="btn btn-soft btn-sm" id="btnApplyExcelMerge" style="display:none; border-color:var(--p); color:var(--p);">➕ Gộp thêm vào danh sách</button>
+        <button class="btn btn-p btn-sm" id="btnApplyExcelReplace" disabled style="opacity:0.5;">🔄 Nạp vào bàn xếp phôi</button>
       </div>
     </div>
   </div>
 
-  <div id="toast"></div>
+  <!-- Modal Paste from Excel -->
+  <div class="modal-backdrop" id="modalPaste" style="display: none;">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h3>Dán danh sách chi tiết từ Excel</h3>
+        <button class="modal-close" id="btnClosePaste">&times;</button>
+      </div>
+      <p style="font-size:13.5px;color:var(--mut);margin-bottom:10px;">
+        Copy các dòng từ Excel (<b>Tên/Quy cách</b>, <b>Chiều dài</b>, <b>SL</b>, <b>Đầu cắt</b>, <b>Mặt vát</b>) rồi dán vào đây, hoặc gõ nhanh từng dòng:
+      </p>
+      <textarea id="txtPaste" rows="8" placeholder="Ví dụ dán từ Excel:&#10;Hộp 30x30x1.8&#9;Thanh giằng&#9;835&#9;4&#9;ke1&#9;30&#10;Thanh xà&#9;1100&#9;2&#9;ke&#9;30&#10;1040x3&#10;453x1"></textarea>
+      <div id="pasteImportModeBar" class="import-mode-bar" style="display: none;">
+        <span style="font-weight:700; color:#92400E;">Khi bảng đang có dữ liệu:</span>
+        <label><input type="radio" name="pasteImportMode" value="merge" checked> ➕ Gộp thêm</label>
+        <label><input type="radio" name="pasteImportMode" value="replace"> 🔄 Thay thế danh sách</label>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;">
+        <button class="btn btn-soft btn-sm" id="btnCancelPaste">Đóng</button>
+        <button class="btn btn-p btn-sm" id="btnApplyPaste">Nhận dữ liệu</button>
+      </div>
+    </div>
+  </div>
 
-  <script>
-    const $ = id => document.getElementById(id);
-    let currentUser = null;
-    let invList = [];
-    let vouchersList = [];
+  <!-- Modal Nhập file .IGS Cắt Ống -->
+  <div class="modal-backdrop" id="modalIgs" style="display: none;">
+    <div class="modal-box" style="max-width: 680px;">
+      <div class="modal-head">
+        <h3>Nhập file .IGS (Máy cắt ống Laser CNC &amp; Fusion 360)</h3>
+        <button class="modal-close" id="btnCloseIgs">&times;</button>
+      </div>
+      <p style="font-size:13px;color:var(--mut);margin-bottom:12px;">
+        Đọc hình học 3D từ file <b>.igs</b>: tự nhận diện quy cách hộp, độ dày, chiều dài và góc vát mòi 45°.
+      </p>
 
-    function escapeHtml(s) {
-      return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-    }
-    function numVN(n) {
-      const x = Number(n || 0);
-      return isFinite(x) ? x.toLocaleString('vi-VN', { maximumFractionDigits: 2 }) : '0';
-    }
-    function showToast(msg) {
-      const t = $('toast');
-      if (!t) return;
-      t.textContent = msg;
-      t.classList.add('show');
-      setTimeout(() => t.classList.remove('show'), 2800);
-    }
+      <div id="igsDropZone" class="dropzone">
+        <svg style="width: 44px; height: 44px; stroke: var(--p); fill: none; stroke-width: 1.8; margin: 0 auto 8px; display:block;" viewBox="0 0 24 24">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+          <polyline points="17 8 12 3 7 8"/>
+          <line x1="12" y1="3" x2="12" y2="15"/>
+        </svg>
+        <div style="font-weight: 700; font-size: 14.5px; color: var(--dark); margin-bottom: 4px;">
+          Kéo thả các file .IGS vào đây
+        </div>
+        <div style="font-size: 12.5px; color: var(--mut);">
+          hoặc <span style="color: var(--p); text-decoration: underline; font-weight: 600;">bấm vào đây để chọn nhiều file .IGS cùng lúc</span>
+        </div>
+        <input type="file" id="inpIgsFiles" multiple accept=".igs,.iges" style="display: none;">
+      </div>
 
-    function applyUserUI(user) {
-      currentUser = user;
-      const isOp = !user || user.role === 'operator';
-      const isAdmin = Boolean(user && user.role === 'admin');
-      const rMeta = window.SharedUI ? window.SharedUI.getRoleMeta(user && user.role) : { icon: '👤', shortLabel: 'User' };
-      $('userIcon').textContent = rMeta.icon;
-      $('userNameDisp').textContent = `${user.fullName || user.username} [${rMeta.shortLabel}]`;
-      if ($('navLinkAdmin')) $('navLinkAdmin').style.display = isAdmin ? 'inline-flex' : 'none';
-      $('loginGateWrap').style.display = 'none';
-      $('mainContent').style.display = 'block';
-      $('managerDashboard').style.display = isOp ? 'none' : 'block';
-      $('operatorDashboard').style.display = isOp ? 'block' : 'none';
-      if (window.SharedUI && typeof window.SharedUI.applyPriceVisibilityUI === 'function') {
-        window.SharedUI.applyPriceVisibilityUI(user);
-      }
-      if (window.SharedUI && typeof window.SharedUI.initNotificationBell === 'function') {
-        window.SharedUI.initNotificationBell(user);
-      }
-    }
+      <div id="igsPreviewWrap" style="display: none; margin-top: 14px;">
+        <div style="font-weight: 700; font-size: 13px; color: var(--dark); margin-bottom: 6px; display:flex; justify-content:space-between; align-items:center;">
+          <span>Chi tiết đã nhận diện từ file .IGS:</span>
+          <span id="igsCountBadge" style="color:var(--p); font-size:12px; font-weight:700;">0 chi tiết</span>
+        </div>
+        <div style="display:grid; grid-template-columns: 1fr 130px 85px 75px 65px; gap:8px; padding:6px 12px; background:#F1F5F9; border-radius:6px 6px 0 0; font-size:11.5px; font-weight:700; color:var(--mut);">
+          <span>Tên file / Chi tiết</span>
+          <span>Loại hộp</span>
+          <span style="text-align:right;">Dài (mm)</span>
+          <span style="text-align:center;">Đầu cắt</span>
+          <span style="text-align:right;">SL</span>
+        </div>
+        <div id="igsPreviewList" style="max-height: 220px; overflow-y: auto; border: 1px solid var(--edge); border-top:none; border-radius: 0 0 8px 8px; background: #FFFFFF; font-size: 12.5px;"></div>
+      </div>
 
-    function showLoginGate(msg) {
-      currentUser = null;
-      $('loginGateWrap').style.display = 'block';
-      $('mainContent').style.display = 'none';
-      if (msg && $('loginErr')) {
-        $('loginErr').textContent = msg;
-        $('loginErr').style.display = 'block';
-      }
-    }
+      <div id="igsImportModeBar" class="import-mode-bar" style="display: none;">
+        <span style="font-weight:700; color:#92400E;">Khi bảng đang có dữ liệu:</span>
+        <label><input type="radio" name="igsImportMode" value="merge" checked> ➕ Gộp thêm</label>
+        <label><input type="radio" name="igsImportMode" value="replace"> 🔄 Thay thế danh sách</label>
+      </div>
 
-    async function loadDashboard() {
-      const [inv, vouches, projs, summary, readyList, unconfEmerg] = await Promise.all([
-        window.SupabaseDB.getInventory().catch(() => []),
-        window.SupabaseDB.getWarehouseVouchers({ limit: 80 }).catch(() => []),
-        window.SupabaseDB.getProjectsSummary({ includeTrash: false, includeDraft: false }).catch(() => []),
-        (window.SupabaseDB.getCompanyDashboardSummary ? window.SupabaseDB.getCompanyDashboardSummary().catch(() => null) : Promise.resolve(null)),
-        (window.SupabaseDB.getReadyAllocatedRequests ? window.SupabaseDB.getReadyAllocatedRequests().catch(() => []) : Promise.resolve([])),
-        (window.SupabaseDB.getUnconfirmedEmergencyVouchers ? window.SupabaseDB.getUnconfirmedEmergencyVouchers().catch(() => []) : Promise.resolve([]))
-      ]);
-      invList = inv || [];
-      vouchersList = vouches || [];
-      if (currentUser && currentUser.role === 'sales') {
-        document.querySelectorAll('.non-sales-action').forEach(el => { el.style.display = 'none'; });
-      }
-      renderEmergencyAlertBoard(unconfEmerg || []);
-      const sortedReady = (readyList || []).slice().sort((a, b) => (b.projectPriority === 'urgent' ? 1 : 0) - (a.projectPriority === 'urgent' ? 1 : 0));
-      renderReadyMaterialBoard(sortedReady);
+      <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:16px;">
+        <button class="btn btn-soft btn-sm" id="btnCancelIgs">Đóng</button>
+        <button class="btn btn-p btn-sm" id="btnApplyIgs" disabled style="opacity: 0.5;">+ Nạp vào bản vẽ tối ưu</button>
+      </div>
+    </div>
+  </div>
 
-      if (currentUser && currentUser.role !== 'operator') {
-        const lowItems = invList.filter(r => {
-          const q = Number(r.stockQty || 0);
-          const m = Number(r.minStockQty || 0);
-          return q === 0 || (m > 0 && q <= m);
-        });
-        const pendingV = vouchersList.filter(v => v.status === 'pending');
+  <!-- Modal Nạp từ Fusion 360 (JSON dự phòng) -->
+  <div class="modal-backdrop" id="modalFusion" style="display: none;">
+    <div class="modal-box" style="max-width: 600px;">
+      <div class="modal-head">
+        <h3>Nạp file JSON từ Fusion 360</h3>
+        <button class="modal-close" id="btnCloseFusion">&times;</button>
+      </div>
+      <p style="font-size:13px;color:var(--mut);margin-bottom:12px;">
+        Chọn hoặc kéo thả file <b>danh_sach_xep_phoi.json</b> (nằm trong thư mục xuất <code>.igs</code> từ Fusion 360):
+      </p>
+      <div id="fusionDropZone" class="dropzone" style="padding: 24px 16px;">
+        <svg style="width: 38px; height: 38px; stroke: var(--p); fill: none; stroke-width: 1.8; margin: 0 auto 8px; display:block;" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>
+        </svg>
+        <div style="font-weight: 700; font-size: 14px; color: var(--dark); margin-bottom: 4px;">
+          Bấm để chọn file danh_sach_xep_phoi.json
+        </div>
+        <div style="font-size: 12px; color: var(--mut);">
+          (Tự động nhận diện toàn bộ quy cách, chiều dài, số lượng và góc vát 45°)
+        </div>
+        <input type="file" id="inpFusionFile" accept=".json" style="display: none;">
+      </div>
+      <div id="fusionImportModeBar" class="import-mode-bar" style="display: none;">
+        <span style="font-weight:700; color:#92400E;">Khi bảng đang có dữ liệu:</span>
+        <label><input type="radio" name="fusionImportMode" value="replace" checked> 🔄 Thay thế danh sách</label>
+        <label><input type="radio" name="fusionImportMode" value="merge"> ➕ Gộp thêm</label>
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:16px;">
+        <button class="btn btn-soft btn-sm" id="btnCancelFusion">Đóng</button>
+      </div>
+    </div>
+  </div>
 
-        $('kpiActiveSkuCount').textContent = numVN(invList.length);
-        $('kpiLowStockCount').textContent = numVN(lowItems.length);
-        $('kpiPendingVouchers').textContent = numVN(pendingV.length);
-        $('kpiActiveProjects').textContent = numVN((projs || []).length);
-        if (summary) {
-          if ($('kpiPendingPr')) $('kpiPendingPr').textContent = numVN(summary.pendingPrCount || 0);
-          if ($('kpiOpenOverduePo')) $('kpiOpenOverduePo').textContent = `${numVN(summary.openPoCount || 0)} / ${numVN(summary.overduePoCount || 0)}`;
-          if ($('kpiFgReadyDebt')) $('kpiFgReadyDebt').textContent = `${numVN(summary.fgReadyQty || 0)} / ${numVN(summary.fgDebtQty || 0)}`;
-        }
+  <!-- Toast Notification -->
+  <div id="toast">Thông báo</div>
 
-        const recentV = vouchersList.slice(0, 8);
-        $('homeVouchersBody').innerHTML = recentV.length ? recentV.map(v => `
-          <tr>
-            <td><a href="/vouchers?id=${encodeURIComponent(v.id)}" style="font-family:monospace;font-weight:700;">${escapeHtml(v.voucherCode)}</a></td>
-            <td>${escapeHtml(v.voucherType)}</td>
-            <td>${escapeHtml(v.status)}</td>
-            <td>${escapeHtml(v.projectName || v.supplierName || v.department || '—')}</td>
-          </tr>
-        `).join('') : '<tr><td colspan="4" style="text-align:center;color:#64748B;padding:18px;">Chưa có phiếu kho nào.</td></tr>';
-
-        $('homeLowStockBody').innerHTML = lowItems.length ? lowItems.slice(0, 8).map(r => `
-          <tr>
-            <td><b>${escapeHtml(r.profileName)}</b>${r.sku ? ` <span style="font-size:11px;color:#64748B;">[${escapeHtml(r.sku)}]</span>` : ''}</td>
-            <td class="r" style="font-weight:800;color:${Number(r.stockQty) === 0 ? '#B91C1C' : '#C2410C'};">${numVN(r.stockQty)} ${escapeHtml(r.unit || '')}</td>
-            <td class="r">${numVN(r.minStockQty)}</td>
-            <td>${escapeHtml(r.rackLocation || '—')}</td>
-          </tr>
-        `).join('') : '<tr><td colspan="4" style="text-align:center;color:#15803D;padding:18px;">✅ Tất cả vật tư đều đủ tồn kho.</td></tr>';
-      } else {
-        renderOperatorCatalog();
-        renderOperatorBorrowed();
-      }
-    }
-
-    function renderEmergencyAlertBoard(list) {
-      const card = $('emergencyAlertCard');
-      const body = $('emergencyAlertBody');
-      const title = $('emergencyAlertTitle');
-      if (!card || !body || !title) return;
-      if (!list.length || (currentUser && currentUser.role === 'operator')) {
-        card.style.display = 'none';
-        return;
-      }
-      const canConfirm = currentUser && ['admin', 'warehouse', 'accountant'].includes(currentUser.role);
-      title.textContent = `⚡ Có ${list.length} phiếu xuất khẩn cấp cần hoàn thiện chứng từ trước 17h hôm nay`;
-      body.innerHTML = list.map(v => `
-        <tr>
-          <td><a href="/vouchers?id=${encodeURIComponent(v.id)}" style="font-family:monospace;font-weight:800;color:#B45309;">${escapeHtml(v.voucherCode)}</a></td>
-          <td>${escapeHtml(v.projectName || v.department || '—')}</td>
-          <td>${escapeHtml(v.createdBy || '—')}</td>
-          <td>${escapeHtml(String(v.createdAt || '').slice(0, 16).replace('T', ' '))}</td>
-          <td style="white-space:nowrap;">
-            <a href="/vouchers?id=${encodeURIComponent(v.id)}" class="btn btn-soft btn-sm">👁️ Xem</a>
-            ${canConfirm ? `<button type="button" class="btn btn-cta btn-sm" onclick="confirmHomeEmergencyVoucher('${escapeHtml(v.id)}', '${escapeHtml(v.voucherCode)}')">✅ Hợp thức hóa</button>` : ''}
-          </td>
-        </tr>
-      `).join('');
-      card.style.display = 'block';
-    }
-
-    async function confirmHomeEmergencyVoucher(id, code) {
-      const note = prompt(`⚡ Xác nhận hợp thức hóa chứng từ cho phiếu xuất khẩn cấp [${code}]:\n(Nhập số ĐNVT / ghi chú xác nhận)`, '');
-      if (note === null) return;
-      try {
-        await window.SupabaseDB.confirmEmergencyVoucher(id, note);
-        showToast(`✅ Đã hợp thức hóa phiếu ${code}!`);
-        await loadDashboard();
-      } catch (err) {
-        alert('❌ ' + (err.message || err));
-      }
-    }
-
-    function renderReadyMaterialBoard(readyList) {
-      const canWh = currentUser && (currentUser.role === 'admin' || currentUser.role === 'warehouse');
-      const mBody = $('readyMatManagerBody');
-      if (mBody) {
-        mBody.innerHTML = readyList.length ? readyList.map(r => {
-          const zBadge = r.readyNotifiedAt
-            ? '<span style="color:#059669;font-weight:700;font-size:12px;">✓ Đã báo Zalo</span>'
-            : '<span style="color:#B45309;font-weight:700;font-size:12px;">Chưa báo Zalo</span>';
-          const btns = [
-            `<a href="/projects?id=${encodeURIComponent(r.projectId)}" class="btn btn-soft btn-sm">👁️ Xem đơn</a>`,
-            canWh ? `<button type="button" class="btn btn-soft btn-sm" onclick="triggerHomeZalo(${escapeHtml(JSON.stringify(JSON.stringify(r)))})">📲 Báo Zalo</button>` : '',
-            canWh ? `<button type="button" class="btn btn-cta btn-sm" onclick="triggerHomeCrossDock(${escapeHtml(JSON.stringify(JSON.stringify(r)))})">⚡ Xuất kho</button>` : ''
-          ].filter(Boolean).join(' ');
-          return `<tr>
-            <td><strong>${escapeHtml(r.projectName)}</strong>${r.projectPriority === 'urgent' ? ' <span class="pill" style="background:#FEE2E2;color:#B91C1C;padding:1px 6px;border-radius:999px;font-size:10.5px;font-weight:800;">🔥 GẤP</span>' : ''}${r.customer ? `<div style="font-size:11px;color:#64748B;">KH: ${escapeHtml(r.customer)}</div>` : ''}</td>
-            <td><strong>${escapeHtml(r.itemName)}</strong>${r.specDimensions ? `<div style="font-size:11px;color:#64748B;">${escapeHtml(r.specDimensions)}</div>` : ''}</td>
-            <td class="r" style="font-weight:800;color:#15803D;">${numVN(r.allocatedQty)} ${escapeHtml(r.unit)}</td>
-            <td>${escapeHtml(r.rackLocation || 'Kho')}</td>
-            <td>${zBadge}</td>
-            <td style="white-space:nowrap;">${btns}</td>
-          </tr>`;
-        }).join('') : '<tr><td colspan="6" style="text-align:center;color:#64748B;padding:16px;">Hiện chưa có phôi giữ riêng chờ lĩnh.</td></tr>';
-      }
-      const oBody = $('readyMatOpBody');
-      if (oBody) {
-        oBody.innerHTML = readyList.length ? readyList.map(r => `<tr>
-          <td><strong>${escapeHtml(r.projectName)}</strong></td>
-          <td><strong>${escapeHtml(r.itemName)}</strong></td>
-          <td class="r" style="font-weight:800;color:#15803D;">${numVN(r.allocatedQty)} ${escapeHtml(r.unit)}</td>
-          <td>${escapeHtml(r.rackLocation || 'Kho')}</td>
-          <td><a href="/projects?id=${encodeURIComponent(r.projectId)}" class="btn btn-soft btn-sm">👁️ Xem đơn</a></td>
-        </tr>`).join('') : '<tr><td colspan="5" style="text-align:center;color:#64748B;padding:16px;">Hiện chưa có phôi chờ lĩnh.</td></tr>';
-      }
-    }
-
-    function triggerHomeZalo(jsonStr) {
-      try {
-        const r = JSON.parse(jsonStr);
-        if (window.SharedUI && typeof window.SharedUI.openZaloReadyModal === 'function') {
-          window.SharedUI.openZaloReadyModal({ projectId: r.projectId, projectName: r.projectName, customer: r.customer, items: [r] });
-        }
-      } catch (_) {}
-    }
-
-    function triggerHomeCrossDock(jsonStr) {
-      try {
-        const r = JSON.parse(jsonStr);
-        sessionStorage.setItem('xp_crossdock_pxk', JSON.stringify({ projectId: r.projectId, projectName: r.projectName, items: [r] }));
-        window.location.href = '/vouchers?new=OUT&from=crossdock';
-      } catch (_) {}
-    }
-
-    function renderOperatorCatalog() {
-      const q = ($('inpOpSearchInv') ? $('inpOpSearchInv').value : '').trim().toLowerCase();
-      const rows = invList.filter(r => !q || `${r.profileName} ${r.sku || ''} ${r.rackLocation || ''}`.toLowerCase().includes(q)).slice(0, 60);
-      $('opInvTableBody').innerHTML = rows.length ? rows.map(r => {
-        const gm = window.SharedUI ? window.SharedUI.getMaterialGroupMeta(r.materialGroup) : { shortLabel: r.materialGroup || '' };
-        return `<tr>
-          <td><b>${escapeHtml(r.profileName)}</b>${r.sku ? ` <span style="font-size:11px;color:#64748B;">[${escapeHtml(r.sku)}]</span>` : ''}</td>
-          <td>${escapeHtml(gm.shortLabel)}</td>
-          <td class="r"><b>${numVN(r.stockQty)}</b></td>
-          <td>${escapeHtml(r.unit || 'cây')}</td>
-          <td>${r.rackLocation ? `<span class="vouch-status" style="background:#F1F5F9;color:#334155;">📍 ${escapeHtml(r.rackLocation)}</span>` : '—'}</td>
-        </tr>`;
-      }).join('') : '<tr><td colspan="5" style="text-align:center;color:#64748B;padding:18px;">Không tìm thấy vật tư phù hợp.</td></tr>';
-    }
-
-    function renderOperatorBorrowed() {
-      const retIds = new Set(invList.filter(r => r.isReturnable).map(r => r.id));
-      const map = {};
-      vouchersList.filter(v => v.status === 'approved').forEach(v => {
-        const recKey = (v.recipientName || v.machineName || 'Chưa rõ').trim();
-        (v.items || []).forEach(it => {
-          const isBor = it.issueReason === 'borrow' || retIds.has(it.inventoryId);
-          const isRet = it.issueReason === 'return_tool' || v.voucherType === 'RETURN';
-          const k = `${it.profile}__${recKey}`;
-          if (v.voucherType === 'OUT' && isBor) {
-            if (!map[k]) map[k] = { profile: it.profile, unit: it.unit, who: `${v.machineName || ''} ${v.recipientName || ''}`.trim() || '—', code: v.voucherCode, qty: 0 };
-            map[k].qty += Number(it.qty || 0);
-          } else if (v.voucherType === 'RETURN' && isRet && map[k]) {
-            map[k].qty -= Number(it.qty || 0);
-          }
-        });
-      });
-      const active = Object.values(map).filter(x => x.qty > 0.001);
-      $('opBorrowedBody').innerHTML = active.length ? active.map(b => `
-        <tr><td><b>${escapeHtml(b.profile)}</b></td><td>${escapeHtml(b.who)}</td><td style="font-family:monospace;">${escapeHtml(b.code)}</td><td class="r"><b>${numVN(b.qty)} ${escapeHtml(b.unit || '')}</b></td></tr>
-      `).join('') : '<tr><td colspan="4" style="text-align:center;color:#64748B;padding:18px;">Không có dụng cụ đang mượn.</td></tr>';
-    }
-
-    function startHomeQrScan() {
-      const scanner = window.WorkshopQrScanner || window.QrScanner;
-      if (!scanner || typeof scanner.open !== 'function') {
-        showToast('⚠️ Chưa tải được bộ quét QR.');
-        return;
-      }
-      scanner.open({
-        title: '📷 Quét QR Tra Kho & Phiếu ĐNVT',
-        subtitle: 'Quét tem Vật tư (XP:INV), Kệ (XP:RACK) hoặc Phiếu ĐNVT (XP:PROJ)',
-        continuous: false,
-        onScan: (parsed) => {
-          if (parsed && parsed.kind === 'PROJ' && window.WorkshopQrScanner && typeof window.WorkshopQrScanner.openProjectLookupModal === 'function') {
-            window.WorkshopQrScanner.openProjectLookupModal(parsed.id, currentUser, parsed.rev);
-            return;
-          }
-          if (parsed && parsed.kind === 'FG' && window.WorkshopQrScanner && typeof window.WorkshopQrScanner.openFinishedGoodsLookupModal === 'function') {
-            window.WorkshopQrScanner.openFinishedGoodsLookupModal(parsed.id);
-            return;
-          }
-          const raw = (parsed && parsed.raw) || String(parsed || '');
-          let bodyHtml = `<div style="font-family:monospace;font-size:12px;color:#475569;margin-bottom:8px;">Mã QR: ${escapeHtml(raw)}</div>`;
-          if (parsed && parsed.kind === 'INV') {
-            const item = invList.find(x => String(x.id) === String(parsed.id) || (parsed.sku && x.sku === parsed.sku));
-            bodyHtml += item
-              ? `<div><b>${escapeHtml(item.profileName)}</b></div><div>Tồn kho: <b>${numVN(item.stockQty)} ${escapeHtml(item.unit || '')}</b></div><div>Vị trí kệ: <b>${escapeHtml(item.rackLocation || 'Chưa gán kệ')}</b></div>`
-              : '<div>Không tìm thấy vật tư khớp mã QR trong kho.</div>';
-          } else if (parsed && parsed.kind === 'RACK') {
-            const atRack = invList.filter(x => (x.rackLocation || '').toLowerCase() === String(parsed.rack || '').toLowerCase());
-            bodyHtml += `<div><b>📍 Kệ: ${escapeHtml(parsed.rack)}</b> (${atRack.length} mã vật tư)</div>` +
-              atRack.slice(0, 10).map(x => `<div style="margin-top:4px;">• ${escapeHtml(x.profileName)}: <b>${numVN(x.stockQty)} ${escapeHtml(x.unit || '')}</b></div>`).join('');
-          } else {
-            const matched = invList.filter(x => `${x.profileName} ${x.sku || ''}`.toLowerCase().includes(String(raw).toLowerCase())).slice(0, 5);
-            bodyHtml += matched.length ? matched.map(x => `<div>• <b>${escapeHtml(x.profileName)}</b> — Tồn: ${numVN(x.stockQty)} (${escapeHtml(x.rackLocation || '—')})</div>`).join('') : '<div>Không nhận diện được mã QR kho.</div>';
-          }
-          $('homeQrBody').innerHTML = bodyHtml;
-          $('modalHomeQrResult').classList.add('open');
-        }
-      });
-    }
-
-    async function checkAuth() {
-      if (!window.SupabaseDB || !window.SupabaseDB.isConfigured()) { showLoginGate(); return; }
-      window.SupabaseDB.setLoading(true, 'Đang kiểm tra đăng nhập...');
-      try {
-        const user = await window.SupabaseDB.getCurrentAuthUser();
-        if (user) {
-          applyUserUI(user);
-          if (window.SharedUI && typeof window.SharedUI.loadWmsSettings === 'function') {
-            await window.SharedUI.loadWmsSettings();
-            window.SharedUI.applyPriceVisibilityUI(user);
-          }
-          await loadDashboard();
-          if (window.SharedUI && typeof window.SharedUI.initPendingVouchersBadge === 'function') {
-            window.SharedUI.initPendingVouchersBadge();
-          }
-        } else {
-          showLoginGate();
-        }
-      } catch (e) {
-        showLoginGate('❌ ' + e.message);
-      } finally {
-        window.SupabaseDB.setLoading(false);
-      }
-    }
-
-    document.addEventListener('DOMContentLoaded', () => {
-      $('btnSubmitLogin').onclick = async () => {
-        const u = ($('inpLoginUser').value || '').trim();
-        const p = ($('inpLoginPass').value || '').trim();
-        if (!u || !p) return;
-        window.SupabaseDB.setLoading(true, 'Đang đăng nhập...');
-        try {
-          const user = await window.SupabaseDB.signInWithUsername(u, p);
-          $('inpLoginPass').value = '';
-          applyUserUI(user);
-          if (window.SharedUI && typeof window.SharedUI.loadWmsSettings === 'function') {
-            await window.SharedUI.loadWmsSettings();
-            window.SharedUI.applyPriceVisibilityUI(user);
-          }
-          await loadDashboard();
-          showToast(`✓ Xin chào ${user.fullName || user.username}`);
-        } catch (err) {
-          $('loginErr').textContent = '❌ ' + err.message;
-          $('loginErr').style.display = 'block';
-        } finally {
-          window.SupabaseDB.setLoading(false);
-        }
-      };
-      $('inpLoginPass').addEventListener('keydown', e => { if (e.key === 'Enter') $('btnSubmitLogin').click(); });
-      $('btnLogout').onclick = async () => { await window.SupabaseDB.signOut(); showLoginGate(); };
-      if ($('btnHomeScanQr')) $('btnHomeScanQr').onclick = startHomeQrScan;
-      if ($('btnOpScanQr')) $('btnOpScanQr').onclick = startHomeQrScan;
-      if ($('inpOpSearchInv')) $('inpOpSearchInv').oninput = renderOperatorCatalog;
-      if ($('btnCloseHomeQr')) $('btnCloseHomeQr').onclick = () => $('modalHomeQrResult').classList.remove('open');
-      if ($('btnHomeQrDone')) $('btnHomeQrDone').onclick = () => $('modalHomeQrResult').classList.remove('open');
-      if ($('btnHomeQrAnother')) $('btnHomeQrAnother').onclick = () => { $('modalHomeQrResult').classList.remove('open'); startHomeQrScan(); };
-      checkAuth();
-    });
-  </script>
+  <script src="js/index/state.js"></script>
+  <script src="js/index/profile-memory.js"></script>
+  <script src="js/index/nesting-ui.js"></script>
+  <script src="js/index/export-import.js"></script>
+  <script src="js/index/igs-fusion-loader.js"></script>
+  <script src="js/index/init.js"></script>
 </body>
 </html>

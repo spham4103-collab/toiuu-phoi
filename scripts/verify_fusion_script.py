@@ -942,6 +942,27 @@ def main():
     assert ok_45 is True, f"45-degree diagonal tube was falsely rejected: {reason_45}"
     print("[OK] Test 8D: 45-degree diagonal tube immunity in classify_candidate_filter verified")
 
+    # 9. Direct #fusion= zlib+base64url hash & danh_sach_xep_phoi.json payload verification
+    import zlib, base64, json
+    sample_parts = [
+        {'name': 'Thanh giằng L835 Ke1', 'profile': 'Hộp 30x30x1.8', 'length': 835.0, 'qty': 4, 'style': 'ke1', 'mat': 30},
+        {'name': 'Chân trụ L1500', 'profile': 'Hộp 50x50x2.0', 'length': 1500.0, 'qty': 4, 'style': 'thang', 'mat': 0}
+    ]
+    hash_payload, backup_payload = mod.build_fusion_share_payload(
+        'Khung Máy Demo', sample_parts, stock_len=6000, clamp_len=80, kerf=0, source_document='Khung_Demo.f3d'
+    )
+    fusion_url = mod.encode_fusion_hash_url(hash_payload)
+    assert fusion_url.startswith('https://xepphoi.cloud/#fusion='), f"Bad fusion URL: {fusion_url}"
+    token = fusion_url.split('#fusion=', 1)[1]
+    assert '=' not in token, "Base64URL token must strip '=' padding"
+    pad = '=' * ((4 - len(token) % 4) % 4)
+    decoded_obj = json.loads(zlib.decompress(base64.urlsafe_b64decode(token + pad)).decode('utf-8'))
+    assert decoded_obj['projectName'] == 'Khung Máy Demo'
+    assert len(decoded_obj['items']) == 2
+    assert decoded_obj['items'][0]['profile'] == 'Hộp 30x30x1.8' and decoded_obj['items'][0]['qty'] == 4
+    assert backup_payload['sourceDocument'] == 'Khung_Demo.f3d'
+    print("[OK] Test 9: Direct #fusion= zlib + Base64URL payload & JSON backup verified")
+
 
 if __name__ == "__main__":
     main()

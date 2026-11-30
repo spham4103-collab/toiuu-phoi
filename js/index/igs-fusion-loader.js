@@ -1,242 +1,352 @@
 /**
- * Module: igs-fusion-loader.js - IGS & Autodesk Fusion 360 Loader
- * Quét phân tích hình học chi tiết cắt laser 3D từ tệp .igs và xuất tự động từ Fusion 360
+ * Module: igs-fusion-loader.js - Fusion 360 Hash Bridge, JSON Backup & .IGS 3D Loader
+ * Giải mã #fusion=<zlib+base64url> ngay trên trình duyệt, đọc file danh_sach_xep_phoi.json & file .igs
  */
 
 let stagedIgsParts = [];
+let stagedExcelParts = [];
 
-      function renderIgsPreview() {
-        const wrap = $('igsPreviewWrap');
-        const list = $('igsPreviewList');
-        const badge = $('igsCountBadge');
-        const btnApply = $('btnApplyIgs');
+async function decodeFusionHashPayload(hashStr) {
+  const rawHash = String(hashStr || '');
+  const prefix = '#fusion=';
+  const idx = rawHash.indexOf(prefix);
+  if (idx === -1) return null;
 
-        if (!stagedIgsParts.length) {
-          wrap.style.display = 'none';
-          btnApply.disabled = true;
-          btnApply.style.opacity = '0.5';
-          return;
-        }
+  let token = rawHash.slice(idx + prefix.length).trim();
+  if (!token) return null;
+  if (token.includes('%')) {
+    try { token = decodeURIComponent(token); } catch (e) {}
+  }
 
-        wrap.style.display = 'block';
-        btnApply.disabled = false;
-        btnApply.style.opacity = '1';
-        badge.textContent = `${stagedIgsParts.length} mục (${stagedIgsParts.reduce((a, b) => a + b.qty, 0)} chi tiết)`;
+  const b64Std = token.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = b64Std + '='.repeat((4 - (b64Std.length % 4)) % 4);
+  const bin = atob(padded);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
 
-        list.innerHTML = stagedIgsParts.map(p => `
-          <div class="igs-item-row">
-            <span style="font-weight:600; color:var(--dark); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${escapeHtml(p.name)}">${escapeHtml(p.name)}</span>
-            <span style="font-weight:700; color:var(--p);">${escapeHtml(p.profile)}</span>
-            <span style="text-align:right; font-weight:600;">${numVN(p.length)}</span>
-            <span style="text-align:center;">
-              <span style="font-size:11px; padding:2px 6px; border-radius:4px; font-weight:700; background:${p.style === 'ke' ? '#FEF3C7;color:#B45309' : (p.style === 'ke1' ? '#E0F2FE;color:#0369A1' : '#F1F5F9;color:#475569')};">
-                ${p.style === 'ke' ? 'Ke 2 đầu' : (p.style === 'ke1' ? 'Ke 1 đầu' : 'Thẳng 90°')}
-              </span>
-            </span>
-            <span style="text-align:right; font-weight:700;">× ${p.qty}</span>
-          </div>
-        `).join('');
+  let jsonText = '';
+  if (typeof DecompressionStream !== 'undefined') {
+    for (const fmt of ['deflate', 'deflate-raw']) {
+      try {
+        const ds = new DecompressionStream(fmt);
+        const stream = new Blob([bytes]).stream().pipeThrough(ds);
+        jsonText = await new Response(stream).text();
+        if (jsonText) break;
+      } catch (e) {}
+    }
+  }
+  if (!jsonText) {
+    jsonText = new TextDecoder('utf-8').decode(bytes);
+  }
+  return JSON.parse(jsonText);
+}
+
+function loadFusionDataPayload(data, mode = 'replace') {
+  if (!data) return 0;
+  const rawItems = Array.isArray(data) ? data : (data.items || data.parts || []);
+  if (!rawItems.length) {
+    showToast('Không tìm thấy dòng chi tiết hợp lệ trong dữ liệu Fusion 360!');
+    return 0;
+  }
+
+  state.fusionProject = data;
+  const projName = data.projectName || data.project_name || 'Bản vẽ Fusion 360';
+  const stockLen = data.stockLength || data.stock_length || 6000;
+  const clampTail = data.clampTail != null ? data.clampTail : data.clamp_tail;
+  const kerf = data.kerf != null ? data.kerf : undefined;
+
+  const mapped = rawItems.map((p, idx) => ({
+    name: p.label || p.name || `Chi tiết ${idx + 1}`,
+    profile: p.profile || 'Hộp 30x30x1.8',
+    length: Number(p.length) || 0,
+    qty: Math.max(1, parseInt(p.qty, 10) || 1),
+    style: p.style || 'thang',
+    mat: p.mat || extractMatFromProfile(p.profile),
+    _autoDetected: true
+  }));
+
+  const count = applyImportedParts(mapped, mode, {
+    projectName: projName,
+    notes: data.sourceDocument ? `Nguồn CAD: ${data.sourceDocument}` : '',
+    source: 'Fusion 360',
+    stockLength: stockLen,
+    clampTail,
+    kerf,
+    shouldScroll: true
+  });
+
+  if (count > 0) {
+    showToast(`✓ Đã nhận ${count} dòng phôi từ Fusion 360`, 4000);
+  }
+  return count;
+}
+
+async function checkAndLoadFusionHash() {
+  const hash = window.location.hash || '';
+  if (!hash.startsWith('#fusion=')) return false;
+
+  try {
+    const payload = await decodeFusionHashPayload(hash);
+    if (payload) {
+      const count = loadFusionDataPayload(payload, 'replace');
+      if (count > 0 && window.history && typeof window.history.replaceState === 'function') {
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
       }
+      return count > 0;
+    }
+  } catch (err) {
+    console.error('Lỗi giải mã #fusion=:', err);
+    showToast('❌ Đường dẫn #fusion= bị lỗi hoặc bị cắt cụt. Hãy kéo thả file danh_sach_xep_phoi.json vào web!', 5500);
+  }
+  return false;
+}
 
-      function processIgsFileList(files) {
-        if (!files || !files.length) return;
-        let pending = files.length;
-        const newlyParsed = [];
+function renderIgsPreview() {
+  const wrap = $('igsPreviewWrap');
+  const list = $('igsPreviewList');
+  const badge = $('igsCountBadge');
+  const btnApply = $('btnApplyIgs');
+  const modeBar = $('igsImportModeBar');
+  if (!wrap || !list || !badge || !btnApply) return;
 
-        Array.from(files).forEach(file => {
-          if (!file.name.toLowerCase().endsWith('.igs') && !file.name.toLowerCase().endsWith('.iges')) {
-            pending--;
-            if (pending === 0) finishProcessing(newlyParsed);
-            return;
-          }
-          const reader = new FileReader();
-          reader.onload = e => {
-            const parsed = parseIGESFile(e.target.result, file.name);
-            if (parsed) newlyParsed.push(parsed);
-            pending--;
-            if (pending === 0) finishProcessing(newlyParsed);
-          };
-          reader.onerror = () => {
-            pending--;
-            if (pending === 0) finishProcessing(newlyParsed);
-          };
-          reader.readAsText(file);
-        });
-      }
+  if (!stagedIgsParts.length) {
+    wrap.style.display = 'none';
+    if (modeBar) modeBar.style.display = 'none';
+    btnApply.disabled = true;
+    btnApply.style.opacity = '0.5';
+    return;
+  }
 
-      function finishProcessing(items) {
-        if (!items.length) {
-          showToast('Không đọc được hình học từ file .IGS đã chọn!');
-          return;
-        }
-        items.forEach(it => {
-          // Chỉ gộp khi trùng cả tên (hậu tố lỗ/ghi chú), quy cách, chiều dài và góc vát
-          const exist = stagedIgsParts.find(p => 
-            p.name.toLowerCase() === it.name.toLowerCase() &&
-            p.profile === it.profile && 
-            Math.abs(p.length - it.length) < 0.5 && 
-            p.style === it.style
-          );
-          if (exist) {
-            exist.qty += it.qty;
-          } else {
-            stagedIgsParts.push(it);
-          }
-        });
-        window.stagedIgsParts = stagedIgsParts;
-        renderIgsPreview();
-        const totalCount = stagedIgsParts.reduce((a, b) => a + b.qty, 0);
-        showToast(`✓ Đã nhận diện thành công ${stagedIgsParts.length} mục (Tổng ${totalCount} thanh phôi)!`);
-      }
+  wrap.style.display = 'block';
+  if (modeBar) modeBar.style.display = state.parts.length > 0 ? 'flex' : 'none';
+  btnApply.disabled = false;
+  btnApply.style.opacity = '1';
+  badge.textContent = `${stagedIgsParts.length} mục (${stagedIgsParts.reduce((a, b) => a + b.qty, 0)} chi tiết)`;
 
+  list.innerHTML = stagedIgsParts.map(p => `
+    <div class="igs-item-row">
+      <span style="font-weight:600; color:var(--dark); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${escapeHtml(p.name)}">${escapeHtml(p.name)}</span>
+      <span style="font-weight:700; color:var(--p);">${escapeHtml(p.profile)}</span>
+      <span style="text-align:right; font-weight:600;">${numVN(p.length)}</span>
+      <span style="text-align:center;">
+        <span style="font-size:11px; padding:2px 6px; border-radius:4px; font-weight:700; background:${p.style === 'ke' ? '#FEF3C7;color:#B45309' : (p.style === 'ke1' ? '#E0F2FE;color:#0369A1' : '#F1F5F9;color:#475569')};">
+          ${p.style === 'ke' ? 'Ke 2 đầu' : (p.style === 'ke1' ? 'Ke 1 đầu' : 'Thẳng 90°')}
+        </span>
+      </span>
+      <span style="text-align:right; font-weight:700;">× ${p.qty}</span>
+    </div>
+  `).join('');
+}
+
+function processIgsFileList(files) {
+  if (!files || !files.length) return;
+  let pending = files.length;
+  const newlyParsed = [];
+
+  Array.from(files).forEach(file => {
+    if (!file.name.toLowerCase().endsWith('.igs') && !file.name.toLowerCase().endsWith('.iges')) {
+      pending--;
+      if (pending === 0) finishIgsProcessing(newlyParsed);
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = e => {
+      const parsed = parseIGESFile(e.target.result, file.name);
+      if (parsed) newlyParsed.push(parsed);
+      pending--;
+      if (pending === 0) finishIgsProcessing(newlyParsed);
+    };
+    reader.onerror = () => {
+      pending--;
+      if (pending === 0) finishIgsProcessing(newlyParsed);
+    };
+    reader.readAsText(file);
+  });
+}
+
+function finishIgsProcessing(items) {
+  if (!items.length) {
+    showToast('Không đọc được hình học từ file .IGS đã chọn!');
+    return;
+  }
+  items.forEach(it => {
+    const exist = stagedIgsParts.find(p =>
+      p.name.toLowerCase() === it.name.toLowerCase() &&
+      p.profile === it.profile &&
+      Math.abs(p.length - it.length) < 0.5 &&
+      p.style === it.style
+    );
+    if (exist) exist.qty += it.qty;
+    else stagedIgsParts.push(it);
+  });
+  window.stagedIgsParts = stagedIgsParts;
+  renderIgsPreview();
+  const totalCount = stagedIgsParts.reduce((a, b) => a + b.qty, 0);
+  showToast(`✓ Đã nhận diện ${stagedIgsParts.length} mục (${totalCount} chi tiết) từ file .IGS!`);
+}
+
+function renderExcelPreview(parts, skipped, fileName) {
+  stagedExcelParts = parts || [];
+  const wrap = $('excelPreviewWrap');
+  const body = $('excelPreviewBody');
+  const sumEl = $('excelPreviewSummary');
+  const skipEl = $('excelPreviewSkipped');
+  const fileLbl = $('excelFileLabel');
+  const modeBar = $('excelImportModeBar');
+  const btnMerge = $('btnApplyExcelMerge');
+  const btnReplace = $('btnApplyExcelReplace');
+
+  if (fileLbl && fileName) fileLbl.textContent = `Đã đọc file: ${fileName}`;
+  if (!wrap || !body) return;
+
+  if (!stagedExcelParts.length) {
+    wrap.style.display = 'none';
+    if (modeBar) modeBar.style.display = 'none';
+    if (btnMerge) btnMerge.style.display = 'none';
+    if (btnReplace) { btnReplace.disabled = true; btnReplace.style.opacity = '0.5'; }
+    showToast('⚠️ Không tìm thấy dòng phôi hợp lệ (cần có chiều dài > 0) trong file Excel!', 3800);
+    return;
+  }
+
+  wrap.style.display = 'block';
+  const totalQty = stagedExcelParts.reduce((a, b) => a + (b.qty || 1), 0);
+  if (sumEl) sumEl.textContent = `Đã đọc ${stagedExcelParts.length} dòng (${totalQty} chi tiết)`;
+  if (skipEl) skipEl.textContent = (skipped && skipped.length) ? `Bỏ qua ${skipped.length} dòng không có chiều dài` : '';
+
+  body.innerHTML = stagedExcelParts.map((p, idx) => `
+    <tr>
+      <td>${idx + 1}</td>
+      <td style="font-weight:700;color:var(--p);">${escapeHtml(p.profile)}</td>
+      <td>${escapeHtml(p.name)}</td>
+      <td style="text-align:right;font-weight:700;">${numVN(p.length)}</td>
+      <td style="text-align:right;font-weight:700;">${numVN(p.qty)}</td>
+      <td>${p.style === 'ke' ? 'Ke 2 đầu' : (p.style === 'ke1' ? 'Ke 1 đầu' : 'Thẳng 90°')}</td>
+      <td style="text-align:right;">${p.style === 'thang' ? '—' : numVN(p.mat)}</td>
+    </tr>
+  `).join('');
+
+  const hasExisting = state.parts.length > 0;
+  if (modeBar) modeBar.style.display = hasExisting ? 'flex' : 'none';
+  if (btnMerge) btnMerge.style.display = hasExisting ? 'inline-flex' : 'none';
+  if (btnReplace) {
+    btnReplace.disabled = false;
+    btnReplace.style.opacity = '1';
+    btnReplace.textContent = hasExisting ? '🔄 Thay thế danh sách hiện tại' : '✓ Nạp vào bàn xếp phôi';
+  }
+}
+
+async function handleExcelFileSelected(file) {
+  if (!file) return;
+  try {
+    const res = await parseExcelFile(file);
+    renderExcelPreview(res.parts, res.skipped, file.name);
+  } catch (err) {
+    showToast('❌ Lỗi đọc file Excel: ' + err.message, 4000);
+  }
+}
+
+function handleFusionJsonFile(file, forcedMode = null) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = ev => {
+    try {
+      const data = JSON.parse(ev.target.result);
+      const selectedMode = forcedMode || (
+        state.parts.length > 0 && document.querySelector('input[name="fusionImportMode"]:checked')
+          ? document.querySelector('input[name="fusionImportMode"]:checked').value
+          : 'replace'
+      );
+      loadFusionDataPayload(data, selectedMode);
+      if ($('modalFusion')) $('modalFusion').style.display = 'none';
+    } catch (err) {
+      showToast('❌ File JSON không hợp lệ!');
+    }
+  };
+  reader.readAsText(file, 'utf-8');
+}
 
 const openIgsModal = () => {
   stagedIgsParts = [];
   window.stagedIgsParts = stagedIgsParts;
   renderIgsPreview();
-  $('modalIgs').style.display = 'flex';
+  if ($('modalIgs')) $('modalIgs').style.display = 'flex';
 };
-
 const closeIgsModal = () => {
-  $('modalIgs').style.display = 'none';
+  if ($('modalIgs')) $('modalIgs').style.display = 'none';
   stagedIgsParts = [];
   window.stagedIgsParts = stagedIgsParts;
   renderIgsPreview();
 };
-
 const openFusionModal = () => {
-  $('modalFusion').style.display = 'flex';
+  if ($('fusionImportModeBar')) $('fusionImportModeBar').style.display = state.parts.length > 0 ? 'flex' : 'none';
+  if ($('modalFusion')) $('modalFusion').style.display = 'flex';
 };
-
 const closeFusionModal = () => {
-  $('modalFusion').style.display = 'none';
+  if ($('modalFusion')) $('modalFusion').style.display = 'none';
 };
-
-      async function loadFusionDataPayload(data) {
-        state.fusionProject = data;
-        const partsList = Array.isArray(data) ? data : (data.parts || []);
-        if (!partsList.length) {
-          showToast('Không có chi tiết hợp lệ trong dữ liệu Fusion 360!');
-          return;
-        }
-
-        if (data.clamp_tail != null) {
-          state.clamp = Number(data.clamp_tail);
-          if ($('inpClamp')) $('inpClamp').value = state.clamp;
-        }
-        if (data.kerf != null) {
-          state.kerf = Number(data.kerf);
-          if ($('inpKerf')) $('inpKerf').value = state.kerf;
-        }
-
-        const newParts = partsList.map((p, idx) => ({
-          id: makeId('p_f360_' + idx),
-          name: p.name || `Chi tiết ${idx + 1}`,
-          profile: p.profile,
-          length: p.length,
-          qty: p.qty || 1,
-          style: p.style || 'thang',
-          mat: p.mat || extractMatFromProfile(p.profile),
-          igs_url: p.igs_url || p.pieceIgsUrl || p.igs_path || null,
-          _autoDetected: true
-        }));
-
-        state.parts = newParts;
-        state.activeProfiles = [];
-        state.stock = [];
-        const newProfsToSave = [];
-        newParts.forEach(p => {
-          if (!state.activeProfiles.includes(p.profile)) state.activeProfiles.push(p.profile);
-          if (!state.savedProfiles.includes(p.profile)) {
-            state.savedProfiles.push(p.profile);
-            newProfsToSave.push(p.profile);
-          }
-          ensureStockForProfile(p.profile);
-        });
-
-        renderMemoryLibraryChips();
-        ensureProfilesConsistency();
-        state.selectedTabProfile = 'ALL';
-        state.resultFilterProfile = 'ALL';
-
-        const baseProjName = data.project_name || ('Bản vẽ Fusion 360 ' + new Date().toLocaleDateString('vi-VN'));
-        let existingProj = state.savedProjects.find(p => p.name.toLowerCase() === baseProjName.toLowerCase());
-        let fProjName = baseProjName;
-        if (existingProj && existingProj.isLocked) {
-          const d = new Date();
-          const pad2 = n => String(n).padStart(2, '0');
-          fProjName = `${baseProjName} (v2 - ${pad2(d.getDate())}/${pad2(d.getMonth() + 1)} ${pad2(d.getHours())}:${pad2(d.getMinutes())})`;
-          existingProj = null;
-          showToast(`🔒 Bản "${baseProjName}" đang khóa -> Tự tạo bản mới "${fProjName}"`, 5000);
-        }
-        const projId = existingProj ? existingProj.id : makeId('proj_f360');
-        state.currentProjectId = projId;
-        state.currentProjectName = fProjName;
-        state.currentProjectCustomer = 'Autodesk Fusion 360';
-        state.currentProjectNotes = `Xuất lúc: ${data.timestamp || new Date().toLocaleString('vi-VN')}`;
-        try { localStorage.setItem(LS_CURRENT_PROJ_ID, projId); } catch (e) {}
-
-        renderProfileTabs();
-        renderActiveProfileBanner();
-        renderPartsList();
-        renderStockList();
-        calculateOptimization(true);
-        updateProjectActiveBanner();
-
-        const cleanDataPayload = window.SupabaseDB ? window.SupabaseDB.stripHeavyIgs({
-          activeProfiles: [...state.activeProfiles],
-          selectedTabProfile: 'ALL',
-          parts: JSON.parse(JSON.stringify(state.parts)),
-          stock: JSON.parse(JSON.stringify(state.stock)),
-          method: state.method,
-          kerf: state.kerf,
-          clamp: state.clamp,
-          interlock: state.interlock,
-          gap: state.gap,
-          fusionProject: data
-        }) : {};
-
-        const projEntry = {
-          id: projId,
-          name: fProjName,
-          customer: state.currentProjectCustomer,
-          notes: state.currentProjectNotes,
-          isLocked: false,
-          isTrashed: false,
-          isDraft: false,
-          source: 'fusion360',
-          createdAt: existingProj ? existingProj.createdAt : new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-          data: cleanDataPayload,
-          igsFiles: existingProj ? (existingProj.igsFiles || []) : []
-        };
-
-        if (window.SupabaseDB && window.SupabaseDB.isConfigured()) {
-          state.lastLocalProjectWriteAt = Date.now();
-          window.SupabaseDB.setLoading(true, 'Đang lưu bản vẽ Fusion 360 lên Supabase...');
-          try {
-            if (newProfsToSave.length) {
-              await window.SupabaseDB.addProfilesBulk(newProfsToSave);
-            }
-            const saved = await window.SupabaseDB.saveProject(projEntry);
-            state.savedProjects = [saved, ...state.savedProjects.filter(x => x.id !== saved.id)];
-            await loadCutProgressForActiveProject();
-          } catch (err) {
-            showToast('❌ Lỗi lưu dự án lên Supabase: ' + err.message);
-          } finally {
-            window.SupabaseDB.setLoading(false);
-          }
-        } else {
-          state.savedProjects = [projEntry, ...state.savedProjects.filter(x => x.id !== projEntry.id)];
-        }
-
-        updateProjectsBadge();
-        const projName = data.project_name ? `từ bản vẽ "${data.project_name}"` : '';
-        showToast(`✓ Đã nạp thành công ${newParts.length} mục (${state.activeProfiles.length} loại hộp) ${projName}!`);
-      }
+const openExcelModal = () => {
+  stagedExcelParts = [];
+  if ($('excelPreviewWrap')) $('excelPreviewWrap').style.display = 'none';
+  if ($('excelImportModeBar')) $('excelImportModeBar').style.display = 'none';
+  if ($('btnApplyExcelMerge')) $('btnApplyExcelMerge').style.display = 'none';
+  if ($('btnApplyExcelReplace')) {
+    $('btnApplyExcelReplace').disabled = true;
+    $('btnApplyExcelReplace').style.opacity = '0.5';
+    $('btnApplyExcelReplace').textContent = '🔄 Nạp vào bàn xếp phôi';
+  }
+  if ($('excelFileLabel')) $('excelFileLabel').textContent = 'Chấp nhận .xlsx, .xls, .csv';
+  if ($('inpExcelFile')) $('inpExcelFile').value = '';
+  if ($('modalExcel')) $('modalExcel').style.display = 'flex';
+};
+const closeExcelModal = () => {
+  if ($('modalExcel')) $('modalExcel').style.display = 'none';
+};
 
 function initIgsFusionEvents() {
-  // Gắn sự kiện Hộp thoại IGS
+  // Excel modal
+  if ($('btnOpenExcel')) $('btnOpenExcel').onclick = openExcelModal;
+  if ($('btnMenuExcel')) $('btnMenuExcel').onclick = openExcelModal;
+  if ($('btnQuickExcel')) $('btnQuickExcel').onclick = openExcelModal;
+  if ($('btnCloseExcel')) $('btnCloseExcel').onclick = closeExcelModal;
+  if ($('btnCancelExcel')) $('btnCancelExcel').onclick = closeExcelModal;
+  if ($('btnDownloadExcelTemplate')) $('btnDownloadExcelTemplate').onclick = downloadSampleNestingExcel;
+
+  const excelDropZone = $('excelDropZone');
+  const inpExcel = $('inpExcelFile');
+  if (excelDropZone && inpExcel) {
+    excelDropZone.onclick = () => inpExcel.click();
+    excelDropZone.ondragover = e => { e.preventDefault(); excelDropZone.classList.add('dragover'); };
+    excelDropZone.ondragleave = () => excelDropZone.classList.remove('dragover');
+    excelDropZone.ondrop = e => {
+      e.preventDefault();
+      excelDropZone.classList.remove('dragover');
+      if (e.dataTransfer.files && e.dataTransfer.files[0]) handleExcelFileSelected(e.dataTransfer.files[0]);
+    };
+    inpExcel.onchange = e => {
+      if (e.target.files && e.target.files[0]) handleExcelFileSelected(e.target.files[0]);
+    };
+  }
+
+  const commitExcel = (modeOverride) => {
+    if (!stagedExcelParts.length) return;
+    let mode = modeOverride;
+    if (!mode) {
+      const checked = document.querySelector('input[name="excelImportMode"]:checked');
+      mode = (state.parts.length > 0 && checked) ? checked.value : 'replace';
+    }
+    const count = applyImportedParts(stagedExcelParts, mode, {
+      source: state.parts.length > 0 && mode === 'merge' && state.drawingSource ? `${state.drawingSource} + Excel` : 'Excel',
+      shouldScroll: true
+    });
+    closeExcelModal();
+    showToast(`✓ Đã ${mode === 'merge' ? 'gộp thêm' : 'nạp'} ${count} dòng phôi từ file Excel!`);
+  };
+  if ($('btnApplyExcelMerge')) $('btnApplyExcelMerge').onclick = () => commitExcel('merge');
+  if ($('btnApplyExcelReplace')) $('btnApplyExcelReplace').onclick = () => commitExcel(state.parts.length > 0 ? 'replace' : 'replace');
+
+  // IGS modal
   if ($('btnOpenIgs')) $('btnOpenIgs').onclick = openIgsModal;
   if ($('btnQuickIgs')) $('btnQuickIgs').onclick = openIgsModal;
   if ($('btnCloseIgs')) $('btnCloseIgs').onclick = closeIgsModal;
@@ -259,43 +369,18 @@ function initIgsFusionEvents() {
   if ($('btnApplyIgs')) {
     $('btnApplyIgs').onclick = () => {
       if (!stagedIgsParts.length) return;
-      const newParts = stagedIgsParts.map((p, idx) => ({
-        id: makeId('p_igs_' + idx),
-        name: p.name,
-        profile: p.profile,
-        length: p.length,
-        qty: p.qty,
-        style: p.style,
-        mat: p.mat || extractMatFromProfile(p.profile),
-        _autoDetected: true
-      }));
-      state.parts = state.parts.concat(newParts);
-      let hasNewProfile = false;
-      newParts.forEach(p => {
-        if (!state.activeProfiles.includes(p.profile)) state.activeProfiles.push(p.profile);
-        if (!state.savedProfiles.includes(p.profile)) {
-          state.savedProfiles.push(p.profile);
-          hasNewProfile = true;
-        }
-        ensureStockForProfile(p.profile);
+      const modeEl = document.querySelector('input[name="igsImportMode"]:checked');
+      const mode = (state.parts.length > 0 && modeEl) ? modeEl.value : 'merge';
+      const count = applyImportedParts(stagedIgsParts, mode, {
+        source: 'File 3D .IGS',
+        shouldScroll: true
       });
-      if (hasNewProfile) {
-        saveProfilesLibrary();
-      }
-      renderMemoryLibraryChips();
-      ensureProfilesConsistency();
-      renderProfileTabs();
-      renderActiveProfileBanner();
-      renderPartsList();
-      renderStockList();
-      calculateOptimization(false);
-      saveActiveProject();
       closeIgsModal();
-      showToast(`✓ Đã nạp thành công ${newParts.length} mục (${newParts.reduce((a, b) => a + b.qty, 0)} chi tiết) từ file .IGS!`);
+      showToast(`✓ Đã nạp ${count} mục từ file .IGS!`);
     };
   }
 
-  // Gắn sự kiện Hộp thoại Fusion 360
+  // Fusion JSON modal
   if ($('btnLoadFusion')) $('btnLoadFusion').onclick = openFusionModal;
   if ($('btnCloseFusion')) $('btnCloseFusion').onclick = closeFusionModal;
   if ($('btnCancelFusion')) $('btnCancelFusion').onclick = closeFusionModal;
@@ -309,48 +394,66 @@ function initIgsFusionEvents() {
     fusionDropZone.ondrop = e => {
       e.preventDefault();
       fusionDropZone.style.borderColor = '';
-      const file = e.dataTransfer.files[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = async ev => {
-        try {
-          const data = JSON.parse(ev.target.result);
-          await loadFusionDataPayload(data);
-          $('modalFusion').style.display = 'none';
-        } catch (err) {
-          showToast('File JSON không hợp lệ!');
-        }
-      };
-      reader.readAsText(file);
+      if (e.dataTransfer.files && e.dataTransfer.files[0]) handleFusionJsonFile(e.dataTransfer.files[0]);
     };
     inpFusion.onchange = e => {
-      const file = e.target.files[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = async ev => {
-        try {
-          const data = JSON.parse(ev.target.result);
-          await loadFusionDataPayload(data);
-          $('modalFusion').style.display = 'none';
-        } catch (err) {
-          showToast('File JSON không hợp lệ!');
-        }
-      };
-      reader.readAsText(file);
+      if (e.target.files && e.target.files[0]) handleFusionJsonFile(e.target.files[0]);
     };
   }
+
+  // Global drag-and-drop onto the whole page (.xlsx/.xls/.csv, .json, .igs)
+  let dragDepth = 0;
+  document.addEventListener('dragenter', e => {
+    if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) {
+      dragDepth++;
+      document.body.classList.add('global-drag-active');
+    }
+  });
+  document.addEventListener('dragover', e => {
+    if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) {
+      e.preventDefault();
+    }
+  });
+  document.addEventListener('dragleave', () => {
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) document.body.classList.remove('global-drag-active');
+  });
+  document.addEventListener('drop', async e => {
+    dragDepth = 0;
+    document.body.classList.remove('global-drag-active');
+    const files = e.dataTransfer && e.dataTransfer.files;
+    if (!files || !files.length) return;
+    if (e.target && e.target.closest && e.target.closest('.dropzone')) return;
+    e.preventDefault();
+
+    const first = files[0];
+    const lname = first.name.toLowerCase();
+    if (lname.endsWith('.xlsx') || lname.endsWith('.xls') || lname.endsWith('.csv')) {
+      openExcelModal();
+      await handleExcelFileSelected(first);
+    } else if (lname.endsWith('.json')) {
+      handleFusionJsonFile(first, state.parts.length > 0 ? (confirm('Thay thế toàn bộ danh sách hiện tại?\n(Bấm Cancel để Gộp thêm)') ? 'replace' : 'merge') : 'replace');
+    } else if (lname.endsWith('.igs') || lname.endsWith('.iges')) {
+      openIgsModal();
+      processIgsFileList(files);
+    } else {
+      showToast('⚠️ Chỉ hỗ trợ thả file .xlsx, .xls, .csv, .json (Fusion 360) hoặc .igs!');
+    }
+  });
 }
 
-// Expose on window
-if (typeof window !== "undefined") {
+if (typeof window !== 'undefined') {
+  window.decodeFusionHashPayload = decodeFusionHashPayload;
+  window.loadFusionDataPayload = loadFusionDataPayload;
+  window.checkAndLoadFusionHash = checkAndLoadFusionHash;
   window.stagedIgsParts = stagedIgsParts;
   window.renderIgsPreview = renderIgsPreview;
   window.processIgsFileList = processIgsFileList;
-  window.finishProcessing = finishProcessing;
   window.openIgsModal = openIgsModal;
   window.closeIgsModal = closeIgsModal;
   window.openFusionModal = openFusionModal;
   window.closeFusionModal = closeFusionModal;
-  window.loadFusionDataPayload = loadFusionDataPayload;
+  window.openExcelModal = openExcelModal;
+  window.closeExcelModal = closeExcelModal;
   window.initIgsFusionEvents = initIgsFusionEvents;
 }

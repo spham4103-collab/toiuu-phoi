@@ -8,336 +8,73 @@ _CoreValidateInputsBase = getattr(getattr(adsk, 'core', None), 'ValidateInputsEv
 _CoreCommandEventBase = getattr(getattr(adsk, 'core', None), 'CommandEventHandler', object)
 _CoreCommandCreatedBase = getattr(getattr(adsk, 'core', None), 'CommandCreatedEventHandler', object)
 import traceback
-import os, json, re, math, webbrowser, shutil, subprocess, tempfile
-import urllib.request, urllib.error, urllib.parse, time
+import os, json, re, math, webbrowser, shutil, tempfile, zlib, base64, time
 
 # ============================================================================
-# CẤU HÌNH KẾT NỐI SUPABASE CLOUD (XEPPHOI.CLOUD)
-# Chỉ chứa Public Anon Key an toàn - Tuyệt đối không lưu SUPABASE_SECRET_KEY!
+# CẤU HÌNH ĐẨY TRỰC TIẾP SANG WEB XẾP PHÔI THUẦN TRÌNH DUYỆT (XEPPHOI.CLOUD)
+# Không cần đăng nhập, không cần Edge Function hay Database trung gian!
 # ============================================================================
-SUPABASE_URL = "https://tfvwijzrgnbznwwvfwww.supabase.co"
-SUPABASE_ANON_KEY = "sb_publishable_5oX0pgAGMONVczCPR9yY-A__fmnqaEo"
-EDGE_FUNCTION_URL = f"{SUPABASE_URL}/functions/v1/fusion-import"
-STORAGE_API_URL = f"{SUPABASE_URL}/storage/v1/object/igs-files"
-AUTH_API_URL = f"{SUPABASE_URL}/auth/v1"
-INTERNAL_EMAIL_DOMAIN = "anbinh.local"
-STORAGE_BUCKET = "igs-files"
+WEB_NESTING_URL = "https://xepphoi.cloud"
+BACKUP_JSON_FILENAME = "danh_sach_xep_phoi.json"
 
-def get_auth_session_file():
-    appdata = os.environ.get('APPDATA') or os.path.expanduser('~')
-    folder = os.path.join(appdata, 'XepPhoiCloud')
-    os.makedirs(folder, exist_ok=True)
-    return os.path.join(folder, 'auth_session.json')
 
-def load_auth_session():
-    sf = get_auth_session_file()
-    if not os.path.exists(sf):
-        return None
-    try:
-        with open(sf, 'r', encoding='utf-8') as f:
-            data = json.load(f)
-        if isinstance(data, dict) and data.get('access_token'):
-            return data
-    except Exception:
-        pass
-    return None
+def build_fusion_share_payload(project_name, parts_list, stock_len=6000, clamp_len=80, kerf=0, source_document="", nested_bars=None):
+    """Đóng gói JSON gọn danh sách thanh cắt để nén đưa lên URL #fusion= hoặc lưu file dự phòng."""
+    compact_items = []
+    for p in (parts_list or []):
+        compact_items.append({
+            'profile': str(p.get('profile') or 'Hộp 30x30x1.8').strip(),
+            'length': round(float(p.get('length') or 0), 2),
+            'qty': max(1, int(p.get('qty') or 1)),
+            'label': str(p.get('name') or p.get('label') or '').strip(),
+            'style': str(p.get('style') or 'thang'),
+            'mat': round(float(p.get('mat') or 0), 2)
+        })
 
-def save_auth_session(data):
-    sf = get_auth_session_file()
-    try:
-        with open(sf, 'w', encoding='utf-8') as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
-    except Exception:
-        pass
-
-def refresh_auth_session(refresh_token):
-    if not refresh_token:
-        return None
-    url = f"{AUTH_API_URL}/token?grant_type=refresh_token"
-    body = json.dumps({'refresh_token': refresh_token}).encode('utf-8')
-    req = urllib.request.Request(
-        url,
-        data=body,
-        headers={
-            'apikey': SUPABASE_ANON_KEY,
-            'Content-Type': 'application/json; charset=utf-8'
-        },
-        method='POST'
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            data = json.loads(resp.read().decode('utf-8'))
-            if data.get('access_token'):
-                session = {
-                    'access_token': data['access_token'],
-                    'refresh_token': data.get('refresh_token') or refresh_token,
-                    'user': data.get('user', {}),
-                    'expires_at': int(time.time()) + int(data.get('expires_in', 3600)),
-                    'saved_at': int(time.time())
-                }
-                save_auth_session(session)
-                return session
-    except Exception:
-        pass
-    return None
-
-def login_engineer(username, password):
-    clean_user = (username or '').strip().lower()
-    if '@' not in clean_user:
-        email = f"{clean_user}@{INTERNAL_EMAIL_DOMAIN}"
-    else:
-        email = clean_user
-
-    url = f"{AUTH_API_URL}/token?grant_type=password"
-    body = json.dumps({'email': email, 'password': password}).encode('utf-8')
-    req = urllib.request.Request(
-        url,
-        data=body,
-        headers={
-            'apikey': SUPABASE_ANON_KEY,
-            'Content-Type': 'application/json; charset=utf-8'
-        },
-        method='POST'
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            data = json.loads(resp.read().decode('utf-8'))
-            if data.get('access_token'):
-                session = {
-                    'access_token': data['access_token'],
-                    'refresh_token': data.get('refresh_token'),
-                    'user': data.get('user', {}),
-                    'expires_at': int(time.time()) + int(data.get('expires_in', 3600)),
-                    'saved_at': int(time.time())
-                }
-                save_auth_session(session)
-                return session, None
-            return None, 'Phản hồi Auth không chứa access_token.'
-    except urllib.error.HTTPError as http_err:
-        try:
-            err_json = json.loads(http_err.read().decode('utf-8', errors='replace'))
-            msg = err_json.get('msg') or err_json.get('error_description') or err_json.get('error') or str(http_err)
-            return None, msg
-        except Exception:
-            return None, f"HTTP {http_err.code}: {http_err.reason}"
-    except Exception as e:
-        return None, str(e)
-
-def ensure_engineer_session(ui):
-    session = load_auth_session()
-    if session and session.get('access_token'):
-        exp = session.get('expires_at') or 0
-        if exp < (time.time() + 120):
-            refreshed = refresh_auth_session(session.get('refresh_token'))
-            if refreshed:
-                return refreshed, None
-        else:
-            return session, None
-
-    # Chưa có phiên hoặc hết hạn: hiện hộp thoại đăng nhập 1 lần
-    if ui:
-        res_user = ui.inputBox(
-            "Nhập tên đăng nhập kỹ sư (ví dụ: kt1, admin):",
-            "Đăng Nhập Kỹ Sư - An Bình xepphoi.cloud",
-            "kt1"
-        )
-        if not res_user or not res_user[0] or res_user[1]:
-            return None, "Người dùng đã hủy đăng nhập."
-
-        username_input = res_user[0].strip()
-        if not username_input:
-            return None, "Chưa nhập tài khoản kỹ sư."
-
-        res_pass = ui.inputBox(
-            f"Nhập mật khẩu cho tài khoản '@{username_input}':",
-            "Đăng Nhập Kỹ Sư - An Bình xepphoi.cloud",
-            ""
-        )
-        if not res_pass or not res_pass[0] or res_pass[1]:
-            return None, "Người dùng đã hủy nhập mật khẩu."
-
-        password_input = res_pass[0].strip()
-        if not password_input:
-            return None, "Chưa nhập mật khẩu."
-
-        new_session, err = login_engineer(username_input, password_input)
-        if new_session:
-            return new_session, None
-        return None, f"Đăng nhập thất bại: {err}"
-    return None, "Giao diện UI không khả dụng để đăng nhập."
-
-def upload_file_to_supabase_storage(local_path, storage_path, access_token):
-    if not os.path.exists(local_path):
-        return False, 0, f"File không tồn tại: {local_path}"
-
-    file_size = os.path.getsize(local_path)
-    with open(local_path, 'rb') as f:
-        file_bytes = f.read()
-
-    url = f"{STORAGE_API_URL}/{storage_path}"
-    req = urllib.request.Request(
-        url,
-        data=file_bytes,
-        headers={
-            'Authorization': f"Bearer {access_token}",
-            'apikey': SUPABASE_ANON_KEY,
-            'Content-Type': 'application/octet-stream',
-            'x-upsert': 'true'
-        },
-        method='POST'
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=45) as resp:
-            if resp.status in (200, 201):
-                return True, file_size, None
-            return False, file_size, f"Storage HTTP {resp.status}"
-    except urllib.error.HTTPError as http_err:
-        try:
-            err_body = http_err.read().decode('utf-8', errors='replace')
-            return False, file_size, f"Storage HTTP {http_err.code}: {err_body}"
-        except Exception:
-            return False, file_size, f"Storage HTTP {http_err.code}: {http_err.reason}"
-    except Exception as e:
-        return False, file_size, str(e)
-
-def sync_project_to_edge_function(payload_data, export_dir, session):
-    access_token = session['access_token']
-
-    # BƯỚC 1: Gọi Edge Function action: 'init'
-    parts_meta = [
-        {
-            'name': p['name'],
-            'profile': p['profile'],
-            'length': p['length'],
-            'qty': p['qty'],
-            'style': p['style'],
-            'mat': p['mat'],
-            'filename': os.path.basename(p.get('igs_file') or f"{p['name']}.igs")
-        }
-        for p in payload_data.get('parts', [])
-    ]
-    bars_meta = [
-        {
-            'name': b['name'],
-            'profile': b['profile'],
-            'letter': b['letter'],
-            'count': b.get('bar_count', b.get('count', 1)),
-            'cuts_count': b.get('cuts_count', len(b.get('pieces', []))),
-            'pieces': b.get('pieces', []),
-            'filename': os.path.basename(b.get('igs_file') or f"{b['name']}.igs")
-        }
-        for b in payload_data.get('nested_bars', [])
-    ]
-
-    init_payload = {
-        'action': 'init',
-        'project_name': payload_data.get('project_name'),
-        'source_document': payload_data.get('source_document'),
-        'scope_mode': payload_data.get('scope_mode'),
-        'export_dir': export_dir.replace('\\', '/'),
-        'stock_length': payload_data.get('stock_length', 6000),
-        'clamp_tail': payload_data.get('clamp_tail', 80),
-        'kerf': payload_data.get('kerf', 0),
-        'parts': parts_meta,
-        'nested_bars': bars_meta
+    hash_payload = {
+        'v': 1,
+        'projectName': str(project_name or 'BanVe_Fusion360').strip(),
+        'stockLength': int(round(float(stock_len or 6000))),
+        'clampTail': round(float(clamp_len if clamp_len is not None else 80), 2),
+        'kerf': round(float(kerf if kerf is not None else 0), 2),
+        'items': compact_items
     }
 
-    init_req = urllib.request.Request(
-        EDGE_FUNCTION_URL,
-        data=json.dumps(init_payload, ensure_ascii=False).encode('utf-8'),
-        headers={
-            'Authorization': f"Bearer {access_token}",
-            'apikey': SUPABASE_ANON_KEY,
-            'Content-Type': 'application/json; charset=utf-8'
-        },
-        method='POST'
-    )
+    backup_payload = dict(hash_payload)
+    backup_payload['sourceDocument'] = str(source_document or '')
+    backup_payload['timestamp'] = time.strftime('%Y-%m-%d %H:%M:%S')
+    if nested_bars:
+        backup_payload['nestedBars'] = [
+            {
+                'letter': b.get('letter'),
+                'name': b.get('name'),
+                'profile': b.get('profile'),
+                'stockLength': b.get('stock_length', stock_len),
+                'cutsCount': b.get('cuts_count', len(b.get('pieces', []))),
+                'barCount': b.get('bar_count', b.get('count', 1)),
+                'pieces': [
+                    {
+                        'key': pc.get('key'),
+                        'length': pc.get('length'),
+                        'style': pc.get('style'),
+                        'start_z': pc.get('start_z'),
+                        'end_z': pc.get('end_z')
+                    }
+                    for pc in (b.get('pieces') or [])
+                ]
+            }
+            for b in nested_bars
+        ]
 
-    try:
-        with urllib.request.urlopen(init_req, timeout=30) as resp:
-            init_res = json.loads(resp.read().decode('utf-8'))
-    except urllib.error.HTTPError as http_err:
-        try:
-            err_body = http_err.read().decode('utf-8', errors='replace')
-            err_json = json.loads(err_body)
-            return None, err_json.get('error') or err_body
-        except Exception:
-            return None, f"Edge Function HTTP {http_err.code}: {http_err.reason}"
-    except Exception as e:
-        return None, f"Lỗi kết nối Edge Function (init): {e}"
+    return hash_payload, backup_payload
 
-    if not init_res.get('success'):
-        return None, init_res.get('error') or "Edge Function init thất bại."
 
-    project_id = init_res['projectId']
-    project_name = init_res['projectName']
-    upload_targets = init_res.get('uploadTargets', [])
-
-    # BƯỚC 1.5: Upload trực tiếp file .IGS lên Supabase Storage qua REST API
-    uploaded_files = []
-    for target in upload_targets:
-        local_fn = target.get('localFileName')
-        local_path = os.path.join(export_dir, local_fn)
-        if not os.path.exists(local_path):
-            continue
-
-        storage_path = target.get('storagePath')
-        ok, fsize, _err = upload_file_to_supabase_storage(local_path, storage_path, access_token)
-        if ok:
-            uploaded_files.append({
-                'kind': target.get('kind'),
-                'index': target.get('index'),
-                'letter': target.get('letter'),
-                'name': target.get('name'),
-                'profile': target.get('profile', ''),
-                'localFileName': local_fn,
-                'storagePath': storage_path,
-                'sizeBytes': fsize
-            })
-
-    # BƯỚC 2: Gọi Edge Function action: 'complete'
-    complete_payload = {
-        'action': 'complete',
-        'projectId': project_id,
-        'projectName': project_name,
-        'wasVersioned': init_res.get('wasVersioned', False),
-        'versionReason': init_res.get('versionReason', ''),
-        'isUpdatingExisting': init_res.get('isUpdatingExisting', False),
-        'export_dir': export_dir.replace('\\', '/'),
-        'stock_length': payload_data.get('stock_length', 6000),
-        'clamp_tail': payload_data.get('clamp_tail', 80),
-        'kerf': payload_data.get('kerf', 0),
-        'parts': parts_meta,
-        'nested_bars': bars_meta,
-        'uploadedFiles': uploaded_files
-    }
-
-    complete_req = urllib.request.Request(
-        EDGE_FUNCTION_URL,
-        data=json.dumps(complete_payload, ensure_ascii=False).encode('utf-8'),
-        headers={
-            'Authorization': f"Bearer {access_token}",
-            'apikey': SUPABASE_ANON_KEY,
-            'Content-Type': 'application/json; charset=utf-8'
-        },
-        method='POST'
-    )
-
-    try:
-        with urllib.request.urlopen(complete_req, timeout=30) as resp:
-            complete_res = json.loads(resp.read().decode('utf-8'))
-            if complete_res.get('success'):
-                return complete_res, None
-            return None, complete_res.get('error') or "Edge Function complete thất bại."
-    except urllib.error.HTTPError as http_err:
-        try:
-            err_body = http_err.read().decode('utf-8', errors='replace')
-            err_json = json.loads(err_body)
-            return None, err_json.get('error') or err_body
-        except Exception:
-            return None, f"Edge Function HTTP {http_err.code}: {http_err.reason}"
-    except Exception as e:
-        return None, f"Lỗi kết nối Edge Function (complete): {e}"
+def encode_fusion_hash_url(hash_payload, base_url=WEB_NESTING_URL):
+    """Nén payload JSON bằng zlib (level=9) + mã hóa Base64URL không padding '=' vào #fusion=..."""
+    raw_bytes = json.dumps(hash_payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+    compressed = zlib.compress(raw_bytes, level=9)
+    b64_token = base64.urlsafe_b64encode(compressed).decode('ascii').rstrip('=')
+    return f"{base_url.rstrip('/')}/#fusion={b64_token}"
 
 
 def clean_export_directory_strictly_igs(export_dir, remove_existing_igs=False):
@@ -2110,176 +1847,51 @@ def execute_export_workflow(app, ui, doc, des, root, selected_occs, use_root_mod
             finally:
                 bar_occ.deleteMe()
 
-        # 7. Lưu file JSON dữ liệu dự án (dùng tên dự án đã gợi ý/chỉnh sửa)
-        payload_data = {
-            'project_name': chosen_project_name,
-            'source_document': doc.name,
-            'scope_mode': 'root' if use_root_mode else 'selection',
-            'export_dir': export_dir.replace('\\', '/'),
-            'stock_length': stock_len,
-            'clamp_tail': clamp_len,
-            'kerf': kerf,
-            'parts': parts_list,
-            'nested_bars': bar_exports
-        }
-
-        # 7. Đảm bảo thư mục xuất kết quả CHỈ lưu lại duy nhất các file .igs (loại bỏ sạch mọi file tạm/web)
+        # 7. Đảm bảo thư mục xuất sạch các file thừa cũ rồi lưu file dự phòng danh_sach_xep_phoi.json
         clean_export_directory_strictly_igs(export_dir, remove_existing_igs=False)
 
-        cloud_synced = False
-        pushed_to_server = False
-        igs_uploaded_count = 0
-        was_versioned = False
-        version_reason = ""
-        synced_project_id = ""
-        synced_project_name = chosen_project_name
-        sync_error_msg = ""
-        engineer_info = ""
+        hash_payload, backup_payload = build_fusion_share_payload(
+            chosen_project_name,
+            parts_list,
+            stock_len=stock_len,
+            clamp_len=clamp_len,
+            kerf=kerf,
+            source_document=getattr(doc, 'name', ''),
+            nested_bars=bar_exports
+        )
 
-        # ƯU TIÊN 1: Đẩy thẳng lên Supabase Edge Function & Storage Cloud (24/7 không cần server.js)
-        session, auth_err = ensure_engineer_session(ui)
-        if session and session.get('access_token'):
-            edge_res, edge_err = sync_project_to_edge_function(payload_data, export_dir, session)
-            if edge_res and edge_res.get('success'):
-                cloud_synced = True
-                synced_project_id = str(edge_res.get('projectId') or '')
-                synced_project_name = str(edge_res.get('projectName') or chosen_project_name)
-                igs_uploaded_count = int(edge_res.get('uploadedIgsCount') or 0)
-                was_versioned = bool(edge_res.get('wasVersioned'))
-                version_reason = str(edge_res.get('versionReason') or '')
-                u_meta = session.get('user', {}).get('user_metadata', {})
-                u_name = u_meta.get('username') or session.get('user', {}).get('email', '').split('@')[0]
-                engineer_info = f"@{u_name}" if u_name else "@engineer"
-            else:
-                sync_error_msg = edge_err or "Lỗi không xác định khi gọi Edge Function."
-        else:
-            sync_error_msg = auth_err or "Chưa đăng nhập tài khoản kỹ sư."
+        backup_json_path = os.path.join(export_dir, BACKUP_JSON_FILENAME)
+        backup_saved = False
+        try:
+            with open(backup_json_path, 'w', encoding='utf-8') as f_json:
+                json.dump(backup_payload, f_json, ensure_ascii=False, indent=2)
+            backup_saved = True
+        except Exception:
+            backup_saved = False
 
-        # ƯU TIÊN 2: Fallback về server.js nội bộ (localhost:3000) nếu Cloud chưa đồng bộ thành công
-        server_url = "http://localhost:3000"
-        lan_url_display = server_url
-        if not cloud_synced:
-            def is_server_alive():
-                try:
-                    req = urllib.request.Request(f"{server_url}/api/info", method='GET')
-                    with urllib.request.urlopen(req, timeout=1.5) as resp:
-                        return resp.status == 200
-                except Exception:
-                    return False
-
-            if not is_server_alive():
-                node_exe = shutil.which('node')
-                if not node_exe:
-                    for c_node in [r'C:\Program Files\nodejs\node.exe', r'C:\Program Files (x86)\nodejs\node.exe']:
-                        if os.path.exists(c_node):
-                            node_exe = c_node
-                            break
-                server_js = 'C:/Users/Administrator/toiuu-phoi/server.js'
-                if not os.path.exists(server_js) and script_dir:
-                    candidate_srv = os.path.join(script_dir, 'server.js')
-                    if os.path.exists(candidate_srv):
-                        server_js = candidate_srv
-
-                if node_exe and os.path.exists(server_js):
-                    try:
-                        creationflags = 0x08000000 if os.name == 'nt' else 0
-                        subprocess.Popen(
-                            [node_exe, server_js],
-                            cwd=os.path.dirname(server_js),
-                            creationflags=creationflags,
-                            stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL
-                        )
-                        for _ in range(16):
-                            time.sleep(0.3)
-                            if is_server_alive():
-                                break
-                    except Exception as start_err:
-                        pass
-
-            if is_server_alive():
-                post_bytes = json.dumps(payload_data, ensure_ascii=False).encode('utf-8')
-                try:
-                    req = urllib.request.Request(
-                        f"{server_url}/api/fusion-import",
-                        data=post_bytes,
-                        headers={'Content-Type': 'application/json; charset=utf-8'},
-                        method='POST'
-                    )
-                    with urllib.request.urlopen(req, timeout=25) as resp:
-                        resp_data = json.loads(resp.read().decode('utf-8'))
-                        if resp_data.get('success'):
-                            pushed_to_server = True
-                            cloud_synced = bool(resp_data.get('supabaseSynced'))
-                            igs_uploaded_count = int(resp_data.get('igsUploadedCount') or 0)
-                            was_versioned = bool(resp_data.get('wasVersioned'))
-                            version_reason = str(resp_data.get('versionReason') or '')
-                            synced_project_id = str(resp_data.get('projectId') or '')
-                            synced_project_name = str(resp_data.get('projectName') or chosen_project_name)
-                            lan_list = resp_data.get('lanUrls') or []
-                            if len(lan_list) > 0 and lan_list[0].get('url'):
-                                lan_url_display = lan_list[0]['url']
-                            sync_error_msg = ""
-                        else:
-                            if not sync_error_msg:
-                                sync_error_msg = str(resp_data.get('error') or 'Server cục bộ báo lỗi')
-                except Exception as loc_err:
-                    if not sync_error_msg:
-                        sync_error_msg = f"Lỗi cầu nối cục bộ: {loc_err}"
-
-        permanent_custom_url = "https://xepphoi.cloud"
-        if synced_project_id:
-            q_pid = urllib.parse.quote(synced_project_id, safe='')
-            project_web_url = f"{permanent_custom_url}/?project={q_pid}"
-            project_cnc_url = f"{permanent_custom_url}/cnc?project={q_pid}"
-            local_proj_url = f"{server_url}/?project={q_pid}"
-        else:
-            project_web_url = permanent_custom_url
-            project_cnc_url = f"{permanent_custom_url}/cnc"
-            local_proj_url = server_url
-
-        if cloud_synced:
-            target_web_url = project_web_url
-        elif pushed_to_server:
-            target_web_url = local_proj_url
-        else:
-            target_web_url = project_web_url
-
-        webbrowser.open(target_web_url)
+        target_web_url = encode_fusion_hash_url(hash_payload, base_url=WEB_NESTING_URL)
+        browser_opened = False
+        try:
+            browser_opened = bool(webbrowser.open(target_web_url))
+        except Exception:
+            browser_opened = False
 
         prof_names_str = ", ".join(parts_by_prof.keys())
-        if cloud_synced:
-            db_status_text = f"✅ ĐÃ ĐỒNG BỘ CLOUD 24/7 (Edge Function) {(' · Kỹ sư: ' + engineer_info) if engineer_info else ''}"
-            header_icon = "✓"
-        elif pushed_to_server:
-            db_status_text = "⚠️ CHỈ LƯU CỤC BỘ (server.js localhost:3000)"
-            header_icon = "⚠️"
-        else:
-            db_status_text = "❌ CHƯA ĐỒNG BỘ ĐƯỢC LÊN CLOUD HOẶC SERVER"
-            header_icon = "❌"
-
-        msg = f"{header_icon} KẾT QUẢ XUẤT BẢN VẼ FUSION 360: {synced_project_name}\n\n"
-        msg += f"• Trạng thái Supabase    : {db_status_text}\n"
-        msg += f"• Upload .IGS Storage    : {igs_uploaded_count} file 3D (bucket '{STORAGE_BUCKET}')\n"
-        if was_versioned:
-            v_lbl = "đã xuất kho" if version_reason == "dispatched" else "đang khóa"
-            msg += f"• Bảo vệ khóa/xuất kho   : 🔒 Bản \"{chosen_project_name}\" {v_lbl} → Tự tạo bản mới \"{synced_project_name}\"\n"
-        if sync_error_msg and not cloud_synced:
-            msg += f"• Chi tiết lỗi kết nối   : {sync_error_msg}\n"
-        msg += f"• Các loại hộp phát hiện ({len(parts_by_prof)} loại): {prof_names_str}\n"
-        msg += f"• Tổng số chi tiết xuất  : {total_tubes_count} thanh\n"
+        msg = f"✓ XUẤT .IGS & MỞ WEB XẾP PHÔI: {chosen_project_name}\n\n"
+        msg += f"• Chế độ truyền dữ liệu  : Nén trực tiếp qua URL (#fusion=...) — Không cần đăng nhập\n"
+        msg += f"• Mở trình duyệt web     : {'Đã mở xepphoi.cloud' if browser_opened else 'Hãy mở link bên dưới'}\n"
+        if len(target_web_url) > 8000:
+            msg += f"• Lưu ý bản vẽ rất lớn   : Link dài {len(target_web_url)} ký tự — nếu trình duyệt cắt bớt, hãy kéo thả file {BACKUP_JSON_FILENAME} vào web.\n"
+        msg += f"• File JSON dự phòng     : {'Đã lưu ' + BACKUP_JSON_FILENAME if backup_saved else 'Không ghi được'} (kéo thả được vào web)\n"
+        msg += f"• Các quy cách phát hiện ({len(parts_by_prof)} loại): {prof_names_str}\n"
+        msg += f"• Tổng số chi tiết xuất  : {total_tubes_count} thanh ({len(parts_list)} dòng)\n"
         msg += f"• Đã lọc bỏ tự động      : {len(hidden_skipped)} ẩn/Suppress · {len(non_tube_skipped)} phụ kiện/tấm\n\n"
         msg += f"★ CÁC CÂY GHÉP 6M (LIỀN MẠCH - KHÍT MÒI 100%): {len(bar_exports)} file .IGS\n"
         for be in bar_exports:
             msg += f"   ➔ {be['name']}.igs ({be['profile']} · Ghép {be['cuts_count']} ct · SL: {be['bar_count']} cây)\n"
-        msg += f"\n🌍 LINK MỞ NHANH DỰ ÁN NÀY TRÊN XEPPHOI.CLOUD:\n"
-        msg += f"   • Bàn xếp phôi : {project_web_url}\n"
-        msg += f"   • Màn hình CNC : {project_cnc_url}\n"
-        if pushed_to_server and lan_url_display != server_url:
-            msg += f"   • Mạng LAN     : {lan_url_display}\n"
-        msg += f"\n📂 Thư mục lưu file .IGS cục bộ: {export_dir}"
+        msg += f"\n📂 Thư mục lưu file .IGS & {BACKUP_JSON_FILENAME}: {export_dir}"
 
-        ui.messageBox(msg, 'An Bình - Đồng Bộ Supabase Cloud & Xuất IGS')
+        ui.messageBox(msg, 'An Bình - Xuất IGS & Xếp Phôi Trực Tiếp')
     finally:
         # Khôi phục lại 100% bóng đèn ẩn/hiện nguyên bản kể cả khi gặp lỗi hoặc hủy giữa chừng
         restore_visibility_state(vis_snapshot)
